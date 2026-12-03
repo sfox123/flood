@@ -1,0 +1,71 @@
+// World view: aggregate events into H3 hexagons and draw them as extruded,
+// colour-ramped columns on the globe, so thousands of floods never overlap.
+// Resolution follows the camera height.
+import { latLngToCell, cellToBoundary } from "h3-js";
+import type { FloodEvent, Metric } from "../types";
+
+export interface HexCell {
+  cell: string;
+  ids: string[];
+  value: number;
+  norm: number;
+  boundary: [number, number][]; // [lon, lat]
+}
+
+export const resForHeight = (h: number) => (h > 9e6 ? 1 : h > 3.5e6 ? 2 : h > 1.3e6 ? 3 : 4);
+export const HEX_MAX_HEIGHT: Record<number, number> = { 1: 1.3e6, 2: 7e5, 3: 3e5, 4: 1.2e5 };
+
+export function metricValue(e: FloodEvent, m: Metric): number {
+  switch (m) {
+    case "count": return 1;
+    case "deaths": return e.deaths ?? 0;
+    case "affected": return e.affected ?? 0;
+    case "damage": return e.damageUsdM ?? 0;
+    case "detected": return e.detectedOnly ? 1 : 0;
+  }
+}
+
+export function aggregateHex(events: FloodEvent[], metric: Metric, res: number): HexCell[] {
+  const map = new Map<string, { ids: string[]; value: number }>();
+  for (const e of events) {
+    const v = metricValue(e, metric);
+    if (metric !== "count" && v <= 0) continue;
+    const c = latLngToCell(e.lat, e.lon, res);
+    let g = map.get(c);
+    if (!g) map.set(c, (g = { ids: [], value: 0 }));
+    g.ids.push(e.id);
+    g.value += v;
+  }
+  let max = 0;
+  map.forEach((g) => (max = Math.max(max, g.value)));
+  const log = metric === "deaths" || metric === "affected" || metric === "damage";
+  const out: HexCell[] = [];
+  map.forEach((g, cell) => {
+    let b = cellToBoundary(cell).map(([lat, lng]) => [lng, lat] as [number, number]);
+    const lons = b.map((p) => p[0]);
+    if (Math.max(...lons) - Math.min(...lons) > 180) b = b.map(([x, y]) => [x < 0 ? x + 360 : x, y]);
+    // shrink towards the centre for a small gap between columns
+    const cx = b.reduce((a, p) => a + p[0], 0) / b.length, cy = b.reduce((a, p) => a + p[1], 0) / b.length;
+    b = b.map(([x, y]) => [cx + (x - cx) * 0.86, cy + (y - cy) * 0.86]);
+    const norm = max <= 0 ? 0 : log ? Math.log1p(g.value) / Math.log1p(max) : Math.sqrt(g.value / max);
+    out.push({ cell, ids: g.ids, value: g.value, norm, boundary: b });
+  });
+  return out;
+}
+
+/** Sequential ramp: deep teal -> cyan -> amber -> rose. Returns [r,g,b] 0-1. */
+export function ramp(t: number): [number, number, number] {
+  const stops: [number, [number, number, number]][] = [
+    [0, [0.05, 0.36, 0.45]],
+    [0.35, [0.0, 0.9, 1.0]],
+    [0.7, [0.96, 0.62, 0.04]],
+    [1, [1.0, 0.23, 0.36]],
+  ];
+  for (let i = 1; i < stops.length; i++) {
+    if (t <= stops[i][0]) {
+      const [t0, a] = stops[i - 1], [t1, b] = stops[i], k = (t - t0) / (t1 - t0);
+      return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    }
+  }
+  return stops[stops.length - 1][1];
+}

@@ -1,0 +1,119 @@
+"use client";
+import { useState } from "react";
+import { useStore } from "@/lib/store";
+import { BASEMAPS, CAUSES, CAUSE_IDS, METRICS, SCENARIOS, type BasemapId } from "@/lib/constants";
+import type { Metric } from "@/lib/types";
+
+export default function LayersPanel() {
+  const s = useStore();
+  const [tok, setTok] = useState("");
+  const open = s.panels.left;
+  const ev = s.events.find((e) => e.id === s.selectedId);
+
+  return (
+    <>
+      {!open && <button className="glass reopen l" onClick={() => s.togglePanel("left")}>☰ Layers</button>}
+      <aside className={`glass panel left ${open ? "" : "closed"}`} aria-label="Layers and filters">
+        <div className="head">
+          <h2>{s.mode === "world" ? "Layers & filters" : "Replay controls"}</h2>
+          <button className="collapse" aria-label="Collapse panel" onClick={() => s.togglePanel("left")}>‹</button>
+        </div>
+        <div className="body">
+          {s.mode === "event" && (
+            <>
+              <div className="sec">
+                <div className="label">Climate stress test <em>×{SCENARIOS[s.scenario].mult.toFixed(2)}</em></div>
+                <div className="grid2">
+                  {SCENARIOS.map((sc, i) => (
+                    <button key={sc.label} className="opt" aria-pressed={s.scenario === i} onClick={() => s.set({ scenario: i })} title={sc.desc}>{sc.label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="sec">
+                <div className="label">Water</div>
+                <Toggle label="3D flood water" checked={s.layers.water} onChange={(v) => s.setLayer("water", v)} />
+                <Toggle label="Clip to satellite extent" checked={s.layers.clip} onChange={(v) => s.setLayer("clip", v)} />
+                <Toggle label={<><i className="sw" style={{ background: "#a855f7" }} />Observed max extent</>} checked={s.layers.extent} onChange={(v) => s.setLayer("extent", v)} />
+                <Toggle label="Colour by depth" checked={s.layers.depth} onChange={(v) => s.setLayer("depth", v)} />
+                <Toggle label="Settlements" checked={s.layers.towns} onChange={(v) => s.setLayer("towns", v)} />
+                {s.layers.depth && (<><div className="legend" style={{ background: "linear-gradient(90deg,#8cf2ff,#009ef2,#2633bf,#8c26a6)", marginTop: 6 }} /><div className="ll"><span>shallow</span><span>deep</span></div></>)}
+              </div>
+              <div className="sec">
+                <div className="label">Before / after swipe</div>
+                <Toggle label="MODIS 7-2-1 on the replay day" checked={s.compare} onChange={(v) => s.set({ compare: v })} />
+                <p className="note">Right of the line: NASA MODIS false colour for the date on the timeline, where flood water shows dark blue. Available from 2000.{ev && ev.year < 2000 ? " This event is older, so a recent day is shown." : ""}</p>
+              </div>
+            </>
+          )}
+
+          <div className="sec">
+            <div className="label">Satellite basemap</div>
+            <div className="choice">
+              {(Object.keys(BASEMAPS) as BasemapId[]).map((id) => (
+                <button key={id} className="opt" aria-pressed={s.basemap === id} onClick={() => s.set({ basemap: id })}>
+                  {BASEMAPS[id].label}<small>{BASEMAPS[id].note}</small>
+                </button>
+              ))}
+            </div>
+            <Toggle label="Borders & place names" checked={s.labels} onChange={(v) => s.set({ labels: v })} />
+          </div>
+
+          <div className="sec">
+            <div className="label">Terrain relief <em>×{s.exag}</em></div>
+            <div className="seg">
+              {[1, 1.5, 3, 5].map((x) => (
+                <button key={x} aria-pressed={s.exag === x} onClick={() => s.set({ exag: x })}>{x}×</button>
+              ))}
+            </div>
+            <p className="note">{s.ionToken ? "Cesium World Terrain (ion)." : "Free AWS terrain (~30 m). Add a Cesium ion token for sharper relief."}</p>
+            {!s.ionToken && (
+              <div className="tok" style={{ marginTop: 6 }}>
+                <input className="input" placeholder="Cesium ion token" value={tok} onChange={(e) => setTok(e.target.value)} />
+                <button className="btn" onClick={() => tok.trim() && s.set({ ionToken: tok.trim() })}>Use</button>
+              </div>
+            )}
+          </div>
+
+          {s.mode === "world" && (
+            <>
+              <div className="sec">
+                <div className="label">Map layers</div>
+                <Toggle label="Hexagon columns" checked={s.layers.hex} onChange={(v) => s.setLayer("hex", v)} />
+                <Toggle label="Individual floods (zoomed in)" checked={s.layers.pins} onChange={(v) => s.setLayer("pins", v)} />
+                <Toggle label={<><i className="sw" style={{ background: "#c084fc" }} />Include unrecorded floods</>} checked={s.includeDetected} onChange={(v) => s.set({ includeDetected: v })} />
+              </div>
+              <div className="sec">
+                <div className="label">Column height & colour</div>
+                <select value={s.metric} onChange={(e) => s.set({ metric: e.target.value as Metric })}>
+                  {(Object.keys(METRICS) as Metric[]).map((m) => <option key={m} value={m}>{METRICS[m].label}</option>)}
+                </select>
+                <div className="legend" style={{ marginTop: 8, background: s.metric === "detected" ? "linear-gradient(90deg,#a855f7,#f0abfc)" : "linear-gradient(90deg,#0d5c73,#00e5ff,#f59e0b,#ff3b5c)" }} />
+                <div className="ll"><span>low</span><span>{s.metric === "count" ? "sqrt scale" : s.metric === "detected" ? "" : "log scale"}</span><span>high</span></div>
+              </div>
+              <div className="sec">
+                <div className="label">Cause</div>
+                <div className="pills">
+                  {CAUSE_IDS.map((c) => (
+                    <button key={c} className="pill" aria-pressed={s.causes.includes(c)} onClick={() => s.toggleCause(c)}>
+                      <i style={{ background: CAUSES[c].color }} />{CAUSES[c].name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="note">Drag on the timeline below to pick years. Click a hexagon for its floods, or zoom in to see individual events.</p>
+            </>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function Toggle({ label, checked, onChange }: { label: React.ReactNode; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="row">
+      <span>{label}</span>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  );
+}

@@ -1,0 +1,121 @@
+import { create } from "zustand";
+import type { CauseId, FloodEvent, Metric, SourceStatus } from "./types";
+import { CAUSE_IDS, YEAR_MAX, YEAR_MIN, type BasemapId } from "./constants";
+import type { Hydro } from "./replay";
+
+export type Mode = "world" | "event";
+export type Tab = "dossier" | "analytics" | "sources";
+
+export interface ReplayState {
+  eventId: string;
+  ready: boolean;
+  status: string;
+  days: number;
+  maxRise: number;
+  rise: number;
+  areaKm2: number;
+  peakAreaKm2: number;
+  towns: { name: string; pop: number; margin: number }[];
+  hydro: Hydro | null;
+  curated: boolean;
+}
+
+interface State {
+  events: FloodEvent[];
+  sources: SourceStatus[];
+  loading: boolean;
+  loadError: string | null;
+
+  mode: Mode;
+  yearRange: [number, number];
+  causes: CauseId[];
+  metric: Metric;
+  includeDetected: boolean;
+
+  basemap: BasemapId;
+  labels: boolean;
+  ionToken: string;
+  exag: number;
+  layers: { hex: boolean; pins: boolean; water: boolean; extent: boolean; clip: boolean; depth: boolean; towns: boolean };
+
+  selectedHex: { cell: string; ids: string[] } | null;
+  selectedId: string | null;
+  tab: Tab;
+  panels: { left: boolean; right: boolean; bottom: boolean };
+
+  sweeping: boolean;
+  day: number;
+  playing: boolean;
+  speed: number;
+  scenario: number;
+  compare: boolean;
+  split: number;
+  replay: ReplayState | null;
+
+  toast: string | null;
+
+  set: (p: Partial<State>) => void;
+  setLayer: (k: keyof State["layers"], v: boolean) => void;
+  togglePanel: (k: keyof State["panels"]) => void;
+  toggleCause: (c: CauseId) => void;
+  selectEvent: (id: string | null) => void;
+  openReplay: (id: string) => void;
+  closeReplay: () => void;
+  showToast: (msg: string) => void;
+}
+
+export const useStore = create<State>((set, get) => ({
+  events: [],
+  sources: [],
+  loading: true,
+  loadError: null,
+
+  mode: "world",
+  yearRange: [YEAR_MIN, YEAR_MAX],
+  causes: [...CAUSE_IDS],
+  metric: "count",
+  includeDetected: true,
+
+  basemap: "esri",
+  labels: false,
+  ionToken: "",
+  exag: 1.5,
+  layers: { hex: true, pins: true, water: true, extent: false, clip: true, depth: false, towns: true },
+
+  selectedHex: null,
+  selectedId: null,
+  tab: "dossier",
+  panels: { left: true, right: true, bottom: true },
+
+  sweeping: false,
+  day: 0,
+  playing: false,
+  speed: 1,
+  scenario: 0,
+  compare: false,
+  split: 0.5,
+  replay: null,
+
+  toast: null,
+
+  set: (p) => set(p),
+  setLayer: (k, v) => set({ layers: { ...get().layers, [k]: v } }),
+  togglePanel: (k) => set({ panels: { ...get().panels, [k]: !get().panels[k] } }),
+  toggleCause: (c) => {
+    const cur = get().causes;
+    set({ causes: cur.includes(c) ? cur.filter((x) => x !== c) : [...cur, c] });
+  },
+  selectEvent: (id) => set({ selectedId: id, tab: "dossier", panels: { ...get().panels, right: true } }),
+  openReplay: (id) => set({ mode: "event", selectedId: id, day: 0, playing: false, scenario: 0, compare: false, replay: null, sweeping: false, tab: "dossier" }),
+  closeReplay: () => set({ mode: "world", replay: null, playing: false, compare: false }),
+  showToast: (msg) => {
+    set({ toast: msg });
+    setTimeout(() => { if (get().toast === msg) set({ toast: null }); }, 5000);
+  },
+}));
+
+/** Events that pass the current filters. */
+export function filterEvents(events: FloodEvent[], yearRange: [number, number], causes: CauseId[], includeDetected: boolean) {
+  const cs = new Set(causes);
+  return events.filter((e) => e.year >= yearRange[0] && e.year <= yearRange[1] && cs.has(e.cause) && (includeDetected || !e.detectedOnly));
+}

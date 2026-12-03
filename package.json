@@ -1,0 +1,28 @@
+{
+  "name": "iwmi-flood-intelligence",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IWMI Flood Intelligence: global flood archive and 3D flood replay on satellite imagery (Next.js + CesiumJS).",
+  "scripts": {
+    "postinstall": "node scripts/copy-cesium.mjs",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "cesium": "1.148.1",
+    "h3-js": "4.5.0",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": { "node": ">=20.9" }
+}

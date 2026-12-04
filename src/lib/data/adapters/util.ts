@@ -1,11 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { CauseId } from "../../types";
+import { MIRROR } from "../remote";
 
+/** A data file's absolute path: in the repo, else in the copy fetched from the data bucket (see remote.ts). */
 export function resolveDataPath(p: string | undefined): string | null {
   if (!p) return null;
-  const full = isAbsolute(p) ? p : join(/*turbopackIgnore: true*/ process.cwd(), p);
-  return existsSync(full) ? full : null;
+  if (isAbsolute(p)) return existsSync(p) ? p : null;
+  for (const full of [join(/*turbopackIgnore: true*/ process.cwd(), p), join(MIRROR, p)]) if (existsSync(full)) return full;
+  return null;
 }
 
 export const readText = (p: string) => readFileSync(p, "utf8");

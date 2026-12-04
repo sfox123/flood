@@ -1,8 +1,13 @@
 import { ADAPTERS } from "./adapters";
 import { attachLandmarks, mergeEvents } from "./merge";
+import { ensureAll } from "./remote";
 import type { EventsResponse, FloodEvent, SourceStatus } from "../types";
 
+/** The derived files the loaders read; in production they come from the data bucket. */
+const EVENT_FILES = ["emdat_floods.json", "dfo_floods.json", "desinventar_floods.json", "gfd_events.json"];
+
 export async function loadAll(opts: { yearMin?: number; yearMax?: number; sample?: "auto" | "on" | "off" } = {}): Promise<EventsResponse> {
+  await ensureAll(EVENT_FILES);
   const real = ADAPTERS.filter((a) => a.id !== "sample");
   const sources: SourceStatus[] = [];
   const events: FloodEvent[] = [];

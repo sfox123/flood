@@ -44,7 +44,16 @@ export default function SourcesTab() {
 
   return (
     <>
-      <Summary ds={ds} onRefresh={load} checkedAt={inv.checkedAt} />
+      <Summary ds={ds} onRefresh={load} checkedAt={inv.checkedAt} storage={inv.storage} />
+
+      {inv.storage.error && (
+        <div className="card warn">
+          <div className="label">Data bucket unreachable</div>
+          <p className="note" style={{ color: "#fecdd3", marginTop: 0 }}>
+            Could not list <span className="mono">s3://{inv.storage.bucket}</span>: {inv.storage.error}. Check FLOOD_DATA_ROLE_ARN and the role's trust policy.
+          </p>
+        </div>
+      )}
 
       {exposed.length > 0 && (
         <div className="card warn">
@@ -99,7 +108,7 @@ export default function SourcesTab() {
   );
 }
 
-function Summary({ ds, onRefresh, checkedAt }: { ds: DatasetStatus[]; onRefresh: () => void; checkedAt: string }) {
+function Summary({ ds, onRefresh, checkedAt, storage }: { ds: DatasetStatus[]; onRefresh: () => void; checkedAt: string; storage: InventoryResponse["storage"] }) {
   const counts = ORDER.map((s) => ({ s, n: ds.filter((d) => d.status === s).length })).filter((c) => c.n);
   return (
     <div className="card">
@@ -115,6 +124,7 @@ function Summary({ ds, onRefresh, checkedAt }: { ds: DatasetStatus[]; onRefresh:
         {counts.map((c) => <span key={c.s}><i style={{ background: STATUS[c.s].color }} />{STATUS[c.s].label.toLowerCase()} <b className="mono">{c.n}</b></span>)}
       </div>
       <LoadedNote />
+      {storage.kind === "bucket" && <p className="note">Data files are read from the private data bucket, not shipped with the site.</p>}
     </div>
   );
 }
@@ -225,7 +235,7 @@ function Loaders() {
           <p>{src.status}</p>
         </div>
       ))}
-      <p className="note">Loaders live in <span className="mono">src/lib/data/adapters</span>. They read <span className="mono">data/derived/</span>, which <span className="mono">python scripts/build_derived.py</span> rebuilds from <span className="mono">data/raw/</span>.</p>
+      <p className="note">Loaders live in <span className="mono">src/lib/data/adapters</span>. They read <span className="mono">data/derived/</span>, which <span className="mono">python scripts/build_derived.py</span> rebuilds from <span className="mono">data/raw/</span>. <span className="mono">npm run data:upload</span> copies it to the private bucket the live site reads.</p>
     </div>
   );
 }

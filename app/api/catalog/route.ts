@@ -4,5 +4,5 @@ export const runtime = "nodejs";
 
 /** Data inventory for the Sources tab: what the app needs and what is on disk now. */
 export async function GET() {
-  return Response.json(checkInventory());
+  return Response.json(await checkInventory());
 }

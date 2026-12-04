@@ -12,7 +12,9 @@ Put licensed raw downloads (EM-DAT, FAO GAUL, GADM, the Africa hazard layer) in
 
     python scripts/build_derived.py
 
-That writes the small files the app reads to `data/derived/`:
+That writes the small files the app reads to `data/derived/`. The live site
+reads the same files from a private S3 bucket; after a rebuild, `npm run
+data:upload` refreshes it (see "Production data" in the main README).
 
 | File | Contents |
 |---|---|

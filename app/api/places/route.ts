@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { readFileSync } from "node:fs";
 import { resolveDataPath } from "@/lib/data/adapters/util";
+import { ensureDerived } from "@/lib/data/remote";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ function places(): Place[] {
 
 /** GET /api/places?w=&s=&e=&n=&limit= : the largest places inside a lon/lat box. */
 export async function GET(req: NextRequest) {
+  if (!cache) await ensureDerived("places.json").catch(() => false);
   const q = req.nextUrl.searchParams;
   const [w, s, e, n] = ["w", "s", "e", "n"].map((k) => Number(q.get(k)));
   const limit = Math.min(50, Math.max(1, Number(q.get("limit")) || 8));

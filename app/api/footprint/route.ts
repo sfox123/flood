@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { readFileSync } from "node:fs";
 import { resolveDataPath } from "@/lib/data/adapters/util";
+import { ensureDerived } from "@/lib/data/remote";
 
 export const runtime = "nodejs";
 
@@ -13,6 +14,7 @@ export const runtime = "nodejs";
 export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id")?.replace(/^(gfd|dfo)-/, "") ?? "";
   if (!/^\d{1,6}$/.test(id)) return Response.json({ error: "Give id, the flood's DFO number" }, { status: 400 });
+  await ensureDerived(`gfd_footprints/${id}.json`);
   const p = resolveDataPath(`data/derived/gfd_footprints/${id}.json`);
   if (!p) return Response.json({ error: `No footprint for flood ${id}` }, { status: 404 });
   return new Response(readFileSync(p), {

@@ -213,7 +213,7 @@ export const CATALOG: DatasetSpec[] = [
     ],
     found: "Africa only: the Africa hazard shapefile carries GAUL admin-2 polygons (6,632 districts, 68 countries).",
     caveats: ["Africa only. Outside Africa the floods are placed with GADM."],
-    detect: { files: ["gaul", "^g2015_.*", "^AFRIC.*Flood_Hazard.*\\.(zip|shp)$"] },
+    detect: { files: ["gaul", "^g2015_.*", "^AFRIC.*Flood_Hazard.*\\.(zip|shp)$", "^africa_adm2\\.geojson$"] },
   },
 
   // ------------------------------------------------------------ more flood records

@@ -84,10 +84,35 @@ Notes:
 - EM-DAT's licence forbids redistributing the raw data. Do not commit your
   EM-DAT export to a public repository. For a public deployment, keep it in a
   private repo, or serve aggregated figures only.
-- Files in `data/` are bundled with the API routes
-  (`outputFileTracingIncludes` in `next.config.ts`). For large datasets, move
-  them to a database or object storage and change the adapter to read from
-  there.
+- The data is not in the repository. Production reads `data/derived/` from a
+  private S3 bucket (see below).
+
+### Production data (private S3 bucket)
+
+The licensed data never goes into git. The live site reads the derived files
+from the private bucket `iwmi-flood-intelligence-data` (us-east-1, public
+access blocked, encrypted, versioned), prefix `derived/`. Vercel signs in with
+OIDC and assumes the read-only role `flood-vercel-data-reader`, so no AWS keys
+are stored anywhere. The role trusts only this project's production and
+preview deployments (`oidc.vercel.com/sfox123s-projects`).
+
+Vercel environment variables (production and preview):
+
+| Variable | Value |
+|---|---|
+| `FLOOD_DATA_BUCKET` | `iwmi-flood-intelligence-data` |
+| `FLOOD_DATA_REGION` | `us-east-1` |
+| `FLOOD_DATA_ROLE_ARN` | `arn:aws:iam::923848131456:role/flood-vercel-data-reader` |
+
+On first use a server instance downloads the files it needs into its temp
+folder (`src/lib/data/remote.ts`); footprints are fetched one flood at a time.
+Locally, with `data/derived/` on disk, nothing is fetched.
+
+To refresh production after rebuilding the data (needs `aws login` with an
+account that can write to the bucket):
+
+    python scripts/build_derived.py
+    npm run data:upload
 
 ---
 

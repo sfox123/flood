@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CATALOG, PHASES, type Availability, type DatasetSpec } from "./catalog";
 import { resolveDataPath } from "./adapters/util";
+import { listRemote, remoteBucket } from "./remote";
 
 const DEFAULT_DIRS = ["data", "data/raw", "data/derived", "public"];
 
@@ -19,6 +20,8 @@ export interface InventoryResponse {
   datasets: DatasetStatus[];
   phases: typeof PHASES;
   checkedAt: string;
+  /** Where the derived data was found: on this machine, or in the private data bucket (production). */
+  storage: { kind: "local" | "bucket"; bucket?: string; error?: string };
 }
 
 function listDir(rel: string): FoundFile[] {
@@ -34,8 +37,19 @@ function listDir(rel: string): FoundFile[] {
   return out;
 }
 
-export function checkInventory(): InventoryResponse {
+export async function checkInventory(): Promise<InventoryResponse> {
   const cache = new Map<string, FoundFile[]>();
+  // without local derived files (production), list the data bucket in their place
+  let storage: InventoryResponse["storage"] = { kind: "local" };
+  if (!listDir("data/derived").length && remoteBucket()) {
+    storage = { kind: "bucket", bucket: remoteBucket()! };
+    try {
+      const objs = (await listRemote()) ?? [];
+      cache.set("data/derived", objs.map((o) => ({ path: `s3://${storage.bucket}/derived/${o.name}`, bytes: o.bytes, modified: o.modified })));
+    } catch (e) {
+      storage.error = (e as Error).message;
+    }
+  }
   const ls = (d: string) => cache.get(d) ?? (cache.set(d, listDir(d)), cache.get(d)!);
 
   // each download source gets its own folder under data/raw/ (gadm/, dfo/, …)
@@ -74,5 +88,5 @@ export function checkInventory(): InventoryResponse {
     return { ...spec, status, files, configured, warnings };
   });
 
-  return { datasets, phases: PHASES, checkedAt: new Date().toISOString() };
+  return { datasets, phases: PHASES, checkedAt: new Date().toISOString(), storage };
 }

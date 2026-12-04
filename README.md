@@ -129,7 +129,7 @@ src/lib/
 scripts/
   copy-cesium.mjs   postinstall: copy Cesium static build to public/cesium
   fetch_glofas.py   Download a GloFAS discharge series for an event
-  export_gfd.js     Earth Engine script to export the Global Flood Database
+  export_gfd.py     Export Global Flood Database footprints from Earth Engine (export_gfd.js: Code Editor fallback)
 data/               Your local data files (see data/README.md)
 ```
 
@@ -150,7 +150,7 @@ satellite-based ones, and keeps every source as a witness.
 | **DesInventar** (UNDRR) | Local-level losses incl. small floods | Per-country CSVs in `data/desinventar/` with lat/lon joined from admin units | Open, per national database |
 | **DELTA Resilience** (UNDRR) | Successor to DesInventar | `DELTA_API_BASE` + `DELTA_API_TOKEN` once your country instance has an API | Per national agreement |
 | **Dartmouth Flood Observatory** | Large floods 1985–, area, severity | CSV from Zenodo [10.5281/zenodo.19288171](https://doi.org/10.5281/zenodo.19288171), set `DFO_CSV_PATH` | Check the record |
-| **Global Flood Database** (MODIS) | 913 satellite-mapped floods 2000–2018 | Run `scripts/export_gfd.js` in Earth Engine, set `GFD_EVENTS_PATH` | CC BY-NC 4.0 |
+| **Global Flood Database** (MODIS) | 913 satellite-mapped floods 2000–2018 | `python scripts/export_gfd.py` (Earth Engine-registered Cloud project), then `python scripts/build_derived.py`; footprints served by `/api/footprint?id=<DFO number>` | CC BY-NC 4.0 |
 | **Copernicus GFM** | Sentinel-1 flood extent, 2015– | `GFM_API_USER` / `GFM_API_PASSWORD`; `gfmProducts()` in `adapters/copernicus.ts` | Free & open |
 | **Copernicus GloFAS** | River discharge 1979– | `scripts/fetch_glofas.py` writes `data/hydrographs/<eventId>.json` | Free & open |
 

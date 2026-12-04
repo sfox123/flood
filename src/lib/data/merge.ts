@@ -42,6 +42,15 @@ const spansDate = (g: FloodEvent[], e: FloodEvent) => {
 const openUntil = (g: FloodEvent[]) =>
   Math.max(Date.parse(g[0].start) + WINDOW_DAYS * DAY, ...g.filter((m) => m.sources[0].source === "emdat").map((m) => Date.parse(m.start) + (m.durationDays + 3) * DAY));
 
+/** A group's representative for matching: its most authoritative record (DFO rather than its GFD footprint). */
+const lead = (c: FloodEvent[]) => [...c].sort((a, b) => rank(IMPACT_PRIORITY, a) - rank(IMPACT_PRIORITY, b))[0];
+/** Can the already-linked records c join group g as one? Judged by c's lead record, and none of c's sources may already be in g. */
+function sameFloodGroup(g: FloodEvent[], c: FloodEvent[]) {
+  if (c.length === 1) return sameFlood(g, c[0]);
+  const have = new Set(g.map((x) => x.sources[0].source));
+  return !c.some((x) => have.has(x.sources[0].source)) && sameFlood(g, lead(c));
+}
+
 function sameFlood(g: FloodEvent[], e: FloodEvent) {
   // compare with the group's EM-DAT record when it has one, else its earliest record
   const a = g.find((m) => m.sources[0].source === "emdat") ?? g[0];
@@ -83,17 +92,18 @@ export function mergeEvents(all: FloodEvent[]): FloodEvent[] {
   const leftovers: FloodEvent[][] = [];
   const singles = all2.filter((c) => !anchors.includes(c)).sort((a, b) => a[0].start.localeCompare(b[0].start));
   for (const c of singles) {
-    const e = c[0];
-    if (c.length > 1 || e.provenance !== "observed" || !e.iso3) { leftovers.push(c); continue; }
+    // a group linked by cross-references (a DFO record and its GFD footprint) matches as one, through its lead record
+    const e = lead(c);
+    if (e.provenance !== "observed" || !e.iso3) { leftovers.push(c); continue; }
     const t = Date.parse(e.start);
     let best: FloodEvent[] | null = null, bestScore = Infinity;
     for (const g of byIso.get(e.iso3) ?? []) {
-      if (!sameFlood(g, e)) continue;
+      if (!sameFloodGroup(g, c)) continue;
       const m = g.find((x) => x.sources[0].source === "emdat")!;
       const score = Math.abs(t - Date.parse(m.start)) / DAY + km(m, e) / 100;
       if (score < bestScore) { best = g; bestScore = score; }
     }
-    if (best) best.push(e);
+    if (best) best.push(...c);
     else leftovers.push(c);
   }
 
@@ -103,8 +113,8 @@ export function mergeEvents(all: FloodEvent[]): FloodEvent[] {
   for (const u of leftovers) {
     const t = Date.parse(u[0].start);
     for (let i = open.length - 1; i >= 0; i--) if (t > openUntil(open[i])) open.splice(i, 1);
-    const g = u.length === 1 ? open.find((g) => sameFlood(g, u[0])) : undefined;
-    if (g) g.push(u[0]);
+    const g = open.find((g) => sameFloodGroup(g, u));
+    if (g) g.push(...u);
     else { groups.push(u); open.push(u); }
   }
 

@@ -1,14 +1,44 @@
 // Global Flood Database (Tellman et al. 2021, Nature), 913 events 2000–2018
-// mapped from MODIS. Lives on Google Earth Engine as
-// GLOBAL_FLOOD_DB/MODIS_EVENTS/V1. Earth Engine needs a Google Cloud project,
-// so export the event table once (see scripts/export_gfd.js) to GeoJSON or CSV
-// and set GFD_EVENTS_PATH. Image properties used: id, dfo_*, gfd_country_name.
+// mapped from MODIS. Lives on Google Earth Engine as GLOBAL_FLOOD_DB/MODIS_EVENTS/V1.
+// `python scripts/export_gfd.py` (needs an Earth Engine-registered Cloud project)
+// writes data/raw/gfd/gfd_footprints.geojson; `python scripts/build_derived.py`
+// then writes data/derived/gfd_events.json (read by default) and gfd_extents.geojson.
+// Every GFD flood carries its DFO register number, so it links to the DFO record.
+// GFD_EVENTS_PATH still accepts an older event-table export (GeoJSON or CSV).
 import { parseCsv, pick, num } from "../csv";
 import type { FloodEvent } from "../../types";
 import type { FloodSourceAdapter } from "./types";
 import { daysBetween, mapCause, readText, regionFor, resolveDataPath } from "./util";
 
 type Props = Record<string, string | number | null | undefined>;
+
+const DERIVED = "data/derived/gfd_events.json";
+const URL = "https://global-flood-database.cloudtostreet.ai";
+interface DerivedGfd {
+  id: string; start: string; end: string; countries?: string; iso?: string; cause?: string;
+  deaths?: number; displaced?: number; severity?: number; floodedKm2?: number; lat: number; lon: number; footprint: boolean;
+}
+
+function loadDerived(path: string, yearMin: number, yearMax: number): FloodEvent[] {
+  const out: FloodEvent[] = [];
+  for (const r of JSON.parse(readText(path)) as DerivedGfd[]) {
+    const year = +r.start.slice(0, 4);
+    if (year < yearMin || year > yearMax) continue;
+    out.push({
+      id: `gfd-${r.id}`,
+      name: `${r.cause || "Flood"}, ${(r.countries || "").split(",")[0] || "unknown"} (GFD)`,
+      country: (r.countries || "").split(",")[0].trim(), iso3: r.iso, region: regionFor(r.lat, r.lon), lat: r.lat, lon: r.lon, geo: "extent",
+      start: r.start, year, month: +r.start.slice(5, 7) - 1, durationDays: daysBetween(r.start, r.end),
+      cause: mapCause(r.cause ?? ""),
+      deaths: r.deaths ?? null, affected: r.displaced ?? null, damageUsdM: null, areaKm2: r.floodedKm2 ?? null,
+      provenance: "observed",
+      // the GFD id is the DFO register number: link so the two records merge
+      sources: [{ source: "gfd", recordId: r.id, url: URL }, { source: "dfo", recordId: r.id }],
+    });
+  }
+  return out;
+}
+const derivedPath = () => resolveDataPath(DERIVED);
 
 function centroid(geom: { type: string; coordinates: unknown } | null): [number, number] | null {
   if (!geom) return null;
@@ -24,11 +54,13 @@ export const gfdAdapter: FloodSourceAdapter = {
   name: "Global Flood Database (MODIS)",
   kind: "observed-extent",
   coverage: "913 large floods, 2000–2018, 250 m satellite-observed extents",
-  licence: "CC BY-NC 4.0 (check Earth Engine catalog)",
+  licence: "CC BY-NC 4.0 (cite Tellman et al. 2021)",
   url: "https://developers.google.com/earth-engine/datasets/catalog/GLOBAL_FLOOD_DB_MODIS_EVENTS_V1",
-  setupHint: "Export GLOBAL_FLOOD_DB/MODIS_EVENTS/V1 properties from Earth Engine (scripts/export_gfd.js) and set GFD_EVENTS_PATH.",
-  isConfigured: () => !!resolveDataPath(process.env.GFD_EVENTS_PATH),
+  setupHint: "Run python scripts/export_gfd.py (Earth Engine) and then python scripts/build_derived.py.",
+  isConfigured: () => !!(derivedPath() || resolveDataPath(process.env.GFD_EVENTS_PATH)),
   async load({ yearMin = -Infinity, yearMax = Infinity }) {
+    const dp = derivedPath();
+    if (dp) return loadDerived(dp, yearMin, yearMax);
     const p = resolveDataPath(process.env.GFD_EVENTS_PATH);
     if (!p) return [];
     const txt = readText(p);

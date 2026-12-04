@@ -49,6 +49,6 @@ anything there is downloadable from the site.
 |---|---|---|
 | `emdat_floods.csv` | EM-DAT | public.emdat.be export (non-commercial; do not commit) |
 | `dfo_flood_records.csv` | Dartmouth Flood Observatory | Zenodo DOI 10.5281/zenodo.19288171 |
-| `gfd_events.geojson` | Global Flood Database | `scripts/export_gfd.js` in Earth Engine |
+| `gfd/gfd_footprints.geojson` | Global Flood Database footprints | `python scripts/export_gfd.py` (Earth Engine) → `build_derived.py` writes `gfd_events.json` + `gfd_footprints/<dfo_id>.json` |
 | `desinventar/*.csv` | DesInventar | per-country export + admin-unit lat/lon join |
 | `hydrographs/<eventId>.json` | GloFAS | `scripts/fetch_glofas.py` |

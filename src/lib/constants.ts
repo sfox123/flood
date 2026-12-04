@@ -18,7 +18,7 @@ export const METRICS: Record<Metric, { label: string; short: string }> = {
   deaths: { label: "Deaths", short: "Deaths" },
   affected: { label: "People affected", short: "Affected" },
   damage: { label: "Damage (US$)", short: "Damage" },
-  detected: { label: "Floods nobody recorded", short: "Unrecorded" },
+  detected: { label: "Floods missing from impact databases", short: "Unrecorded" },
 };
 
 export const YEAR_MIN = 1900;

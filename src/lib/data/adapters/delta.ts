@@ -1,10 +1,11 @@
 // DesInventar (UNDRR) and its successor, DELTA Resilience.
 //
-// DesInventar: national disaster loss databases at admin-unit level. Export
-// per-country CSVs (desinventar.net, "Download" or the Sendai DesInventar
-// site) into ./data/desinventar/<iso>.csv. Records are tied to admin units,
-// not points, so the CSV needs lat/lon columns joined from an admin-unit
-// centroid table (see README, "Geocoding"). Rows without coordinates are skipped.
+// DesInventar: national disaster loss databases at admin-unit level. Download
+// https://www.desinventar.net/DesInventar/download/DI_export_<iso>.zip into
+// data/raw/desinventar/ and run `python scripts/build_derived.py`. That keeps the
+// flood records, places each at its admin unit's centre, and groups them into
+// events (data/derived/desinventar_floods.json, read by default). Per-country CSVs
+// with lat/lon in data/desinventar/ still work.
 //
 // DELTA Resilience: UNDRR's new loss and damage tracking system. Its API is
 // still being rolled out per country, so the endpoint is configurable. Set
@@ -14,9 +15,43 @@ import { join } from "node:path";
 import { parseCsv, pick, num } from "../csv";
 import type { FloodEvent } from "../../types";
 import type { FloodSourceAdapter } from "./types";
-import { isoDate, mapCause, readText, regionFor } from "./util";
+import type { GeoPrecision } from "../../types";
+import { daysBetween, isoDate, mapCause, readText, regionFor, resolveDataPath } from "./util";
 
 const dir = () => join(process.cwd(), "data", "desinventar");
+const DERIVED = "data/derived/desinventar_floods.json";
+const derivedPath = () => resolveDataPath(DERIVED);
+/** Death tolls this high in a national loss database have so far always been entry errors. */
+const DEATHS_REVIEW = 3000;
+
+/** One event of data/derived/desinventar_floods.json (see scripts/build_derived.py). */
+interface DerivedDI {
+  id: string; iso: string; country: string; year: number; month?: number; day?: number; end?: string;
+  types: string[]; districts?: string[]; records: number; units: number; lat: number; lon: number; geo: GeoPrecision;
+  deaths: number; missing?: number; injured?: number; affected?: number; housesDestroyed?: number; lossUsd?: number; glide?: string;
+}
+
+function loadDerived(path: string, yearMin: number, yearMax: number): FloodEvent[] {
+  const out: FloodEvent[] = [];
+  for (const r of JSON.parse(readText(path)) as DerivedDI[]) {
+    if (r.year < yearMin || r.year > yearMax) continue;
+    const start = isoDate(r.year, r.month, r.day);
+    const where = r.districts?.length ? r.districts.slice(0, 2).join(", ") + (r.units > 2 ? ` +${r.units - 2} areas` : "") : r.country;
+    out.push({
+      id: `desinventar-${r.id}`,
+      name: `Flood, ${where}`,
+      country: r.country, iso3: r.iso, region: regionFor(r.lat, r.lon), lat: r.lat, lon: r.lon, geo: r.geo,
+      start, year: r.year, month: (r.month ?? 1) - 1, durationDays: r.end ? daysBetween(start, r.end) : 1,
+      cause: mapCause(r.types.join(" ")),
+      deaths: r.deaths >= DEATHS_REVIEW ? null : r.deaths, affected: r.affected ?? null,
+      note: r.deaths >= DEATHS_REVIEW ? `DesInventar reports ${r.deaths.toLocaleString("en")} deaths for this event. That is held back as a likely entry error until reviewed.` : undefined, damageUsdM: r.lossUsd ? r.lossUsd / 1e6 : null, areaKm2: null,
+      location: r.districts?.join(", "),
+      provenance: "observed",
+      sources: [{ source: "desinventar", recordId: r.id, url: "https://www.desinventar.net" }],
+    });
+  }
+  return out;
+}
 
 function rowToEvent(r: Record<string, string>, source: "desinventar" | "delta", i: number): FloodEvent | null {
   if (!/flood|inund|avenida|aluvi|flash/i.test(pick(r, "event", "hazard", "Event", "hazard_type"))) return null;
@@ -42,12 +77,14 @@ export const desinventarAdapter: FloodSourceAdapter = {
   id: "desinventar",
   name: "DesInventar (UNDRR)",
   kind: "impact",
-  coverage: "~90 countries, local-level losses incl. small floods, varies by country (1970s–)",
+  coverage: "24 national databases (South & Southeast Asia, Africa), local-level losses incl. small floods, 1970s–2026",
   licence: "Open (per national database terms)",
   url: "https://www.desinventar.net",
-  setupHint: "Put per-country CSVs with lat/lon in data/desinventar/.",
-  isConfigured: () => existsSync(dir()) && readdirSync(dir()).some((f) => f.endsWith(".csv")),
+  setupHint: "Download DI_export_<iso>.zip files into data/raw/desinventar/ and run python scripts/build_derived.py.",
+  isConfigured: () => !!derivedPath() || (existsSync(dir()) && readdirSync(dir()).some((f) => f.endsWith(".csv"))),
   async load({ yearMin = -Infinity, yearMax = Infinity }) {
+    const dp = derivedPath();
+    if (dp) return loadDerived(dp, yearMin, yearMax);
     if (!this.isConfigured()) return [];
     const out: FloodEvent[] = [];
     for (const f of readdirSync(dir()).filter((x) => x.endsWith(".csv"))) {

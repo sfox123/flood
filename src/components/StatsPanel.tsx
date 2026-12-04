@@ -4,7 +4,8 @@ import { filterEvents, useStore } from "@/lib/store";
 import { CAUSES, CAUSE_IDS, MONTHS, SCENARIOS } from "@/lib/constants";
 import { fmt, fmtMoney } from "@/lib/format";
 import { satelliteCoverage } from "@/lib/replay";
-import type { FloodEvent, SourceStatus } from "@/lib/types";
+import type { FloodEvent } from "@/lib/types";
+import SourcesTab from "./SourcesTab";
 
 const title = (e: FloodEvent) => e.name || `${CAUSES[e.cause].name} flood, ${e.country}`;
 
@@ -27,7 +28,7 @@ export default function StatsPanel() {
           ))}
         </div>
         <div className="body" style={{ paddingTop: 12 }}>
-          {tab === "dossier" ? <Dossier /> : tab === "analytics" ? <Analytics /> : <Sources />}
+          {tab === "dossier" ? <Dossier /> : tab === "analytics" ? <Analytics /> : <SourcesTab />}
         </div>
       </aside>
     </>
@@ -51,7 +52,7 @@ function Dossier() {
       {s.mode === "world" && ev && <EventCard ev={ev} />}
       {s.mode === "world" && hexList && (
         <div className="card">
-          <div className="label">Hexagon: {hexList.length} floods <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={() => s.set({ selectedHex: null })}>Clear</button></div>
+          <div className="label">This area: {hexList.length} floods <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={() => s.set({ selectedHex: null })}>Clear</button></div>
           <EventList list={hexList.slice(0, 40)} current={s.selectedId} onPick={(id) => s.selectEvent(id)} />
           {hexList.length > 40 && <p className="note">Showing the 40 deadliest of {hexList.length}.</p>}
         </div>
@@ -84,7 +85,7 @@ function EventList({ list, current, onPick }: { list: FloodEvent[]; current: str
         <button key={e.id} className="item" aria-current={e.id === current} onClick={() => onPick(e.id)}>
           <div style={{ minWidth: 0 }}>
             <div className="t">{title(e)}</div>
-            <div className="s">{MONTHS[e.month]} {e.year} · {e.detectedOnly ? "no impact record" : `${fmt(e.deaths)} deaths`}</div>
+            <div className="s">{MONTHS[e.month]} {e.year} · {e.deaths != null ? `${fmt(e.deaths)} deaths` : "deaths not reported"}{e.detectedOnly ? " · not in EM-DAT" : ""}</div>
           </div>
           <span className="go" style={{ color: CAUSES[e.cause].color }}>●</span>
         </button>
@@ -97,7 +98,7 @@ function ProvBadges({ ev }: { ev: FloodEvent }) {
   return (
     <div className="badges">
       {ev.provenance !== "observed" && <span className="badge sample">{ev.provenance === "synthetic" ? "SYNTHETIC SAMPLE" : "SAMPLE · APPROX. FIGURES"}</span>}
-      {ev.detectedOnly && <span className="badge obs">DETECTED, NOT RECORDED</span>}
+      {ev.detectedOnly && <span className="badge obs" title="No impact database (EM-DAT, DesInventar) has this flood">NOT IN IMPACT DATABASES</span>}
       {ev.sources.filter((x) => x.source !== "sample").map((x, i) => <span key={i} className="badge ok">{x.source.toUpperCase()}</span>)}
     </div>
   );
@@ -126,6 +127,13 @@ function EventCard({ ev }: { ev: FloodEvent }) {
         <div className="stat"><span>Region</span><b style={{ fontSize: 11 }}>{ev.region}</b></div>
         <div className="stat"><span>Seen by</span><b style={{ fontSize: 11, color: cov.color }}>{cov.label.split(" ")[0]}</b></div>
       </div>
+      {ev.geo && ev.geo !== "point" && (
+        <p className="note">
+          Map position: {ev.geo === "extent" ? "centre of the mapped flood area (DFO)." : <>centre of the {ev.geo === "adm2" ? "district(s)" : ev.geo === "adm1" ? "province(s)" : "country"} the record names. The source gives no coordinates.</>}
+        </p>
+      )}
+      {ev.note && <p className="note" style={{ color: "#fcd34d" }}>{ev.note}</p>}
+      {ev.location && <p className="note" style={{ color: "#64748b" }}>{ev.location.length > 220 ? ev.location.slice(0, 220) + "…" : ev.location}</p>}
       <ProvBadges ev={ev} />
     </div>
   );
@@ -242,28 +250,5 @@ function Analytics() {
         ))}
       </div>
     </>
-  );
-}
-
-// ---------------------------------------------------------------- sources
-function Sources() {
-  const sources = useStore((s) => s.sources);
-  const kindLabel: Record<SourceStatus["kind"], string> = { impact: "Impact records", "observed-extent": "Observed extent", model: "Model", demo: "Demo" };
-  return (
-    <div className="card">
-      <div className="label">Data sources</div>
-      {sources.map((src) => (
-        <div key={src.id} className="src">
-          <div className="n">
-            <span>{src.url ? <a href={src.url} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>{src.name}</a> : src.name}</span>
-            <span className={`badge ${src.id === "sample" ? (src.count ? "sample" : "off") : src.configured ? "ok" : "off"}`}>{src.id === "sample" ? (src.count ? "IN USE" : "OFF") : src.configured ? "CONNECTED" : "NOT SET UP"}</span>
-          </div>
-          <p><b className="mute">{kindLabel[src.kind]}.</b> {src.coverage}</p>
-          <p>{src.status}</p>
-          <p style={{ color: "#64748b" }}>Licence: {src.licence}</p>
-        </div>
-      ))}
-      <p className="note">Adapters live in <span className="mono">src/lib/data/adapters</span>. Configure them with <span className="mono">.env.local</span> (see README).</p>
-    </div>
   );
 }

@@ -3,6 +3,14 @@ import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { BASEMAPS, CAUSES, CAUSE_IDS, METRICS, SCENARIOS, type BasemapId } from "@/lib/constants";
 import type { Metric } from "@/lib/types";
+import type { VizStyle } from "@/lib/cesium/hotspots";
+
+const STYLES: { id: VizStyle; label: string; note: string }[] = [
+  { id: "beams", label: "Light beams", note: "Pillars over a heat glow" },
+  { id: "glow", label: "Heat glow", note: "Flat density surface" },
+  { id: "dots", label: "Pulse dots", note: "Glowing markers" },
+  { id: "hex", label: "Columns", note: "Extruded hexagons" },
+];
 
 export default function LayersPanel() {
   const s = useStore();
@@ -78,12 +86,22 @@ export default function LayersPanel() {
             <>
               <div className="sec">
                 <div className="label">Map layers</div>
-                <Toggle label="Hexagon columns" checked={s.layers.hex} onChange={(v) => s.setLayer("hex", v)} />
+                <Toggle label="Flood hotspots" checked={s.layers.hex} onChange={(v) => s.setLayer("hex", v)} />
                 <Toggle label="Individual floods (zoomed in)" checked={s.layers.pins} onChange={(v) => s.setLayer("pins", v)} />
                 <Toggle label={<><i className="sw" style={{ background: "#c084fc" }} />Include unrecorded floods</>} checked={s.includeDetected} onChange={(v) => s.set({ includeDetected: v })} />
               </div>
               <div className="sec">
-                <div className="label">Column height & colour</div>
+                <div className="label">Hotspot style</div>
+                <div className="grid2 styles">
+                  {STYLES.map((st) => (
+                    <button key={st.id} className={`opt sty ${st.id}`} aria-pressed={s.viz === st.id} onClick={() => s.set({ viz: st.id })}>
+                      <i aria-hidden="true" />{st.label}<small>{st.note}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="sec">
+                <div className="label">Hotspot intensity</div>
                 <select value={s.metric} onChange={(e) => s.set({ metric: e.target.value as Metric })}>
                   {(Object.keys(METRICS) as Metric[]).map((m) => <option key={m} value={m}>{METRICS[m].label}</option>)}
                 </select>
@@ -100,7 +118,7 @@ export default function LayersPanel() {
                   ))}
                 </div>
               </div>
-              <p className="note">Drag on the timeline below to pick years. Click a hexagon for its floods, or zoom in to see individual events.</p>
+              <p className="note">Drag on the timeline below to pick years. Click a hotspot for its floods, or zoom in to see individual events.</p>
             </>
           )}
         </div>

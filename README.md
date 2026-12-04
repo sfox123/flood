@@ -3,11 +3,12 @@
 A global flood archive and 3D flood replay on real satellite imagery, built
 with **Next.js 16 (App Router)** and **CesiumJS**.
 
-- **World archive**: every flood from 1900 to 2025 grouped into H3 hexagon
-  columns on a satellite globe, so thousands of events never overlap. Column
-  height and colour show the number of floods, deaths, people affected, damage,
-  or floods nobody recorded. Zoom in and the hexagons resolve into individual
-  events. A timeline along the bottom filters by year and can play through
+- **World archive**: every flood from 1900 to 2025 grouped into H3 cells on a
+  satellite globe, so thousands of events never overlap. Hotspots can be drawn
+  as light beams over a heat glow, a heat glow alone, pulsing dots, or
+  extruded hexagon columns; their size and colour show the number of floods,
+  deaths, people affected, damage, or floods nobody recorded. Zoom in and the
+  hotspots resolve into individual events. A timeline along the bottom filters by year and can play through
   125 years of floods.
 - **3D replay**: pick any flood and the app flies to it, samples the terrain,
   and raises data-driven flood water over real relief and imagery. A
@@ -112,8 +113,10 @@ src/lib/
   replay.ts         Hydrograph and satellite-coverage helpers
   cesium/
     loader.ts       Loads /cesium/Cesium.js at runtime (no bundling)
-    controller.ts   Owns the viewer: imagery, terrain, hexagons, pins, picking
+    controller.ts   Owns the viewer: imagery, terrain, camera, pins, picking
     hex.ts          H3 aggregation and colour ramp
+    hotspots.ts     Hotspot styles: beams, heat glow, pulse dots, columns
+    heat.ts         Heat-glow imagery provider (density tiles drawn on demand)
     floodReplay.ts  The 3D water layer (terrain sampling, HAND, shader)
     scenes.ts       Curated replay settings (e.g. Ratnapura 2017)
     imagery.ts      Esri, Sentinel-2 cloudless, NASA GIBS providers

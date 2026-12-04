@@ -6,3 +6,9 @@ public/cesium
 .vercel
 *.tsbuildinfo
 next-env.d.ts
+
+# Licensed raw data (EM-DAT, FAO GAUL, GADM): never commit or serve publicly
+data/raw/
+data/derived/
+public/*.xlsx
+public/*.zip

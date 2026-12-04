@@ -28,6 +28,12 @@ export interface SourceRef {
   url?: string;
 }
 
+/**
+ * How precisely an event's map position is known: its own coordinates, or the centre of
+ * an area (district, mapped flood extent, province, country), best first.
+ */
+export type GeoPrecision = "point" | "adm2" | "extent" | "adm1" | "country";
+
 export interface FloodEvent {
   id: string;
   name: string;
@@ -36,6 +42,12 @@ export interface FloodEvent {
   region: string;
   lat: number;
   lon: number;
+  /** Absent means "point". */
+  geo?: GeoPrecision;
+  /** Free-text location from the source record. */
+  location?: string;
+  /** Data-quality note shown in the dossier (e.g. a figure held back for review). */
+  note?: string;
   /** ISO date (YYYY-MM-DD) of onset. */
   start: string;
   year: number;

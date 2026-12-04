@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { loadCesium } from "@/lib/cesium/loader";
 import { GlobeController } from "@/lib/cesium/controller";
-import { CURATED, autoScene } from "@/lib/cesium/scenes";
+import { CURATED, autoScene, type SceneConfig } from "@/lib/cesium/scenes";
 import { filterEvents, useStore } from "@/lib/store";
 import { SCENARIOS } from "@/lib/constants";
 import { addDays, riseAt, type Hydro } from "@/lib/replay";
@@ -27,6 +27,7 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
           onPickNothing: () => { if (st().mode === "world") st().set({ selectedHex: null }); },
           onHover,
           onStatus: (m) => st().showToast(m),
+          safeArea,
         }, token);
         ctl.current = c;
         (window as unknown as { iwmi: unknown }).iwmi = c; // handy for debugging in the console
@@ -64,6 +65,8 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
       if (!c) return;
       if (s.events !== p.events || s.yearRange !== p.yearRange || s.causes !== p.causes || s.metric !== p.metric || s.includeDetected !== p.includeDetected || s.selectedHex?.cell !== p.selectedHex?.cell)
         c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), s.metric, s.selectedHex?.cell ?? null);
+      if (s.viz !== p.viz) c.setVizStyle(s.viz);
+      if (s.recenterSeq !== p.recenterSeq) c.recenter();
       if (s.layers.hex !== p.layers.hex || s.layers.pins !== p.layers.pins) c.setLayerVisibility({ hex: s.layers.hex, pins: s.layers.pins });
       if (s.basemap !== p.basemap || (s.basemap === "gibs" && s.selectedId !== p.selectedId)) c.setBasemap(s.basemap, eventDate(s.selectedId));
       if (s.labels !== p.labels) c.setLabels(s.labels);
@@ -102,8 +105,29 @@ function eventDate(id: string | null) {
   return e?.start ?? null;
 }
 
+/** Screen area covered by the top bar, side panels and timeline dock. */
+function safeArea() {
+  const W = window.innerWidth, H = window.innerHeight;
+  const rect = (sel: string) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : null;
+  };
+  const top = rect(".top"), dock = rect(".dock");
+  const left = rect(".panel.left:not(.closed)"), right = rect(".panel.right:not(.closed)");
+  const narrow = W <= 860; // panels stack above the dock on small screens
+  return {
+    top: top ? top.bottom : 0,
+    bottom: dock ? H - dock.top : 0,
+    left: left && !narrow ? left.right : 0,
+    right: right && !narrow ? W - right.left : 0,
+  };
+}
+
 function syncAll(c: GlobeController) {
   const s = useStore.getState();
+  c.setVizStyle(s.viz);
   c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), s.metric, s.selectedHex?.cell ?? null);
   c.setLayerVisibility({ hex: s.layers.hex, pins: s.layers.pins });
   c.setExaggeration(s.exag);
@@ -134,6 +158,14 @@ async function onModeChange(c: GlobeController, mode: "world" | "event", id: str
 
   let hydro: Hydro | null = null;
   try { hydro = (await fetch(`/api/hydrograph/${encodeURIComponent(e.id)}`).then((r) => r.json())) as Hydro; } catch { hydro = null; }
+  // automatic scenes have no hand-entered towns: use the largest GeoNames places in the scene
+  if (!curated && !cfg.towns.length) {
+    const { w, s: so, e: ea, n } = cfg.rect;
+    try {
+      const r = (await fetch(`/api/places?w=${w}&s=${so}&e=${ea}&n=${n}&limit=8`).then((res) => res.json())) as { places?: SceneConfig["towns"] };
+      cfg.towns = r.places ?? [];
+    } catch { /* no places file: replay runs without towns */ }
+  }
   if (token !== replayToken) return;
   const peakRise = hydro?.source === "glofas" && hydro.level?.length ? Math.max(...hydro.level) : cfg.maxRise;
 

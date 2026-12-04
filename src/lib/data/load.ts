@@ -1,5 +1,5 @@
 import { ADAPTERS } from "./adapters";
-import { mergeEvents } from "./merge";
+import { attachLandmarks, mergeEvents } from "./merge";
 import type { EventsResponse, FloodEvent, SourceStatus } from "../types";
 
 export async function loadAll(opts: { yearMin?: number; yearMax?: number; sample?: "auto" | "on" | "off" } = {}): Promise<EventsResponse> {
@@ -26,15 +26,18 @@ export async function loadAll(opts: { yearMin?: number; yearMax?: number; sample
   const mode = opts.sample ?? (env === "0" ? "off" : env === "1" ? "on" : "auto");
   const useSample = mode === "on" || (mode === "auto" && events.length === 0);
   const sa = ADAPTERS.find((a) => a.id === "sample")!;
-  let sampleCount = 0;
+  let sampleCount = 0, landmarks: FloodEvent[] = [];
   if (useSample) { const rows = await sa.load(opts); events.push(...rows); sampleCount = rows.length; }
+  // with real data, still bring in the landmark floods: they carry the curated 3D replays
+  else landmarks = (await sa.load(opts)).filter((e) => e.landmark);
   sources.push({
     id: "sample", name: sa.name, kind: sa.kind, coverage: sa.coverage, licence: sa.licence, url: "",
     configured: true, count: sampleCount,
-    status: useSample ? `In use: ${sampleCount.toLocaleString("en")} SAMPLE events (not real records)` : "Off (real sources loaded)",
+    status: useSample ? `In use: ${sampleCount.toLocaleString("en")} SAMPLE events (not real records)` : "Off: only its landmark replay scenes are used, matched to real records",
   });
 
   const order = ADAPTERS.map((a) => a.id);
   sources.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  return { events: mergeEvents(events), sources, generatedAt: new Date().toISOString() };
+  const merged = mergeEvents(events);
+  return { events: landmarks.length ? attachLandmarks(merged, landmarks) : merged, sources, generatedAt: new Date().toISOString() };
 }

@@ -1,30 +1,44 @@
-// Dartmouth Flood Observatory, Global Active Archive of Large Flood Events
-// (1985–present). The curated "Global Flood Records" release is on Zenodo:
-// DOI 10.5281/zenodo.19288171 (check the licence on the record).
-// Download the CSV and set DFO_CSV_PATH. Column names differ between releases,
-// so several aliases are accepted.
+// Dartmouth Flood Observatory, Global Active Archive of Large Flood Events.
+// "Global Flood Records" v0.9.0 (1985–2023), Zenodo DOI 10.5281/zenodo.19288171, CC0 / CC BY 4.0.
+// Put Global_Flood_Records.gpkg in data/raw/dfo/ and run `python scripts/build_derived.py`:
+// that writes data/derived/dfo_floods.json (read by default) with a position (centre of
+// the mapped flood area), the country found by point-in-polygon, and the EM-DAT records
+// that cite each flood. DFO_CSV_PATH still accepts a CSV with lat/long columns.
 import { parseCsv, pick, num } from "../csv";
 import type { FloodEvent } from "../../types";
 import type { FloodSourceAdapter } from "./types";
 import { daysBetween, mapCause, readText, regionFor, resolveDataPath } from "./util";
+
+const DERIVED = "data/derived/dfo_floods.json";
+const URL = "https://doi.org/10.5281/zenodo.19288171";
+
+interface DerivedDfo {
+  id: string; glide?: string; start: string; end: string; country: string; iso?: string; subdivision?: string;
+  lat: number; lon: number; areaKm2?: number; deaths?: number; displaced?: number; cause?: string;
+  severity?: number; impactIndex?: number; emdat?: string[];
+}
 
 const toIso = (s: string) => {
   if (!s) return "";
   const t = Date.parse(s);
   return isFinite(t) ? new Date(t).toISOString().slice(0, 10) : "";
 };
+const jsonPath = () => resolveDataPath(process.env.DFO_JSON_PATH || DERIVED);
+const csvPath = () => resolveDataPath(process.env.DFO_CSV_PATH);
 
 export const dfoAdapter: FloodSourceAdapter = {
   id: "dfo",
   name: "Dartmouth Flood Observatory",
   kind: "observed-extent",
-  coverage: "Global large floods, 1985–present, from news, government and satellite sources",
-  licence: "Check the Zenodo record (CC BY 4.0 / CC0 announced)",
-  url: "https://doi.org/10.5281/zenodo.19288171",
-  setupHint: "Download the DFO CSV from Zenodo and set DFO_CSV_PATH.",
-  isConfigured: () => !!resolveDataPath(process.env.DFO_CSV_PATH),
+  coverage: "Global large floods, 1985–2023 (Global Flood Records v0.9.0), from news, government and satellite sources",
+  licence: "CC0 1.0 (file) / CC BY 4.0 (Zenodo record); cite DFO",
+  url: URL,
+  setupHint: "Put Global_Flood_Records.gpkg (Zenodo) in data/raw/dfo/ and run python scripts/build_derived.py.",
+  isConfigured: () => !!(jsonPath() || csvPath()),
   async load({ yearMin = -Infinity, yearMax = Infinity }) {
-    const p = resolveDataPath(process.env.DFO_CSV_PATH);
+    const jp = jsonPath();
+    if (jp) return loadDerived(jp, yearMin, yearMax);
+    const p = csvPath();
     if (!p) return [];
     const out: FloodEvent[] = [];
     for (const r of parseCsv(readText(p))) {
@@ -56,3 +70,27 @@ export const dfoAdapter: FloodSourceAdapter = {
     return out;
   },
 };
+
+function loadDerived(path: string, yearMin: number, yearMax: number): FloodEvent[] {
+  const out: FloodEvent[] = [];
+  for (const r of JSON.parse(readText(path)) as DerivedDfo[]) {
+    const year = +r.start.slice(0, 4);
+    if (year < yearMin || year > yearMax) continue;
+    const dur = daysBetween(r.start, r.end);
+    out.push({
+      id: `dfo-${r.id}`,
+      name: `${r.cause || "Flood"}, ${r.subdivision ? r.subdivision.split(",")[0].trim() : r.country}`.slice(0, 80),
+      country: r.country, iso3: r.iso, region: regionFor(r.lat, r.lon), lat: r.lat, lon: r.lon, geo: "extent",
+      start: r.start, year, month: +r.start.slice(5, 7) - 1, durationDays: dur,
+      cause: mapCause(r.cause ?? ""),
+      deaths: r.deaths ?? null, affected: r.displaced ?? null, damageUsdM: null, areaKm2: r.areaKm2 ?? null,
+      magnitude: r.areaKm2 && r.severity ? Math.round(Math.log10(dur * r.severity * r.areaKm2) * 10) / 10 : null,
+      provenance: "observed",
+      sources: [
+        { source: "dfo", recordId: r.id, url: URL },
+        ...(r.emdat ?? []).map((id) => ({ source: "emdat" as const, recordId: id, url: "https://public.emdat.be" })),
+      ],
+    });
+  }
+  return out;
+}

@@ -15,7 +15,7 @@ export default function FloodApp() {
   const loading = useStore((s) => s.loading);
   const loadError = useStore((s) => s.loadError);
   const toast = useStore((s) => s.toast);
-  const dockOpen = useStore((s) => s.panels.bottom);
+  const panels = useStore((s) => s.panels);
   const [hover, setHover] = useState<{ x: number; y: number; html: string } | null>(null);
 
   useEffect(() => {
@@ -26,13 +26,25 @@ export default function FloodApp() {
   }, []);
 
   return (
-    <div className={`app ${dockOpen ? "" : "dock-closed"}`}>
+    <div className={`app ${panels.bottom ? "" : "dock-closed"} ${panels.right ? "" : "right-closed"}`}>
       <Globe onHover={setHover} />
       <div className="vignette" />
       <TopBar />
       <LayersPanel />
       <StatsPanel />
       <Dock />
+      <button
+        className="glass recenter"
+        title="Re-centre the globe"
+        aria-label="Re-centre the globe"
+        onClick={() => useStore.setState((s) => ({ recenterSeq: s.recenterSeq + 1 }))}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="7" />
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+        </svg>
+      </button>
       <Swipe />
       {hover && <div className="tooltip" style={{ left: hover.x + 14, top: hover.y + 14 }} dangerouslySetInnerHTML={{ __html: hover.html }} />}
       {toast && <div className="toast" role="status">{toast}</div>}

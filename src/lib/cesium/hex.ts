@@ -1,7 +1,7 @@
-// World view: aggregate events into H3 hexagons and draw them as extruded,
-// colour-ramped columns on the globe, so thousands of floods never overlap.
-// Resolution follows the camera height.
-import { latLngToCell, cellToBoundary } from "h3-js";
+// World view: aggregate events into H3 cells so thousands of floods never
+// overlap. The cells feed every hotspot style (beams, pulse dots, columns) and
+// picking. Resolution follows the camera height.
+import { latLngToCell, cellToBoundary, cellToLatLng } from "h3-js";
 import type { FloodEvent, Metric } from "../types";
 
 export interface HexCell {
@@ -9,6 +9,8 @@ export interface HexCell {
   ids: string[];
   value: number;
   norm: number;
+  lon: number;
+  lat: number;
   boundary: [number, number][]; // [lon, lat]
 }
 
@@ -48,7 +50,8 @@ export function aggregateHex(events: FloodEvent[], metric: Metric, res: number):
     const cx = b.reduce((a, p) => a + p[0], 0) / b.length, cy = b.reduce((a, p) => a + p[1], 0) / b.length;
     b = b.map(([x, y]) => [cx + (x - cx) * 0.86, cy + (y - cy) * 0.86]);
     const norm = max <= 0 ? 0 : log ? Math.log1p(g.value) / Math.log1p(max) : Math.sqrt(g.value / max);
-    out.push({ cell, ids: g.ids, value: g.value, norm, boundary: b });
+    const [lat, lon] = cellToLatLng(cell);
+    out.push({ cell, ids: g.ids, value: g.value, norm, lon, lat, boundary: b });
   });
   return out;
 }

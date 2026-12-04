@@ -12,6 +12,7 @@ Inputs (the newest match of each is used; only the EM-DAT export is required):
   data/raw/geonames/cities1000.zip                   GeoNames places with population >= 1000
   data/raw/desinventar/DI_export_<iso>.zip           DesInventar national loss databases (desinventar.net)
   data/raw/gfd/gfd_footprints.geojson                Global Flood Database footprints (scripts/export_gfd.py)
+  data/raw/gfm/<dfo_id>.json                         Copernicus GFM extents of DFO floods (scripts/fetch_gfm.py)
 
 Outputs (data/derived/, git-ignored: they inherit EM-DAT's / GADM's no-redistribution licences):
   emdat_floods.json           every EM-DAT flood, trimmed to the fields we use, with a map position
@@ -28,6 +29,8 @@ Outputs (data/derived/, git-ignored: they inherit EM-DAT's / GADM's no-redistrib
   gfd_events.json             Global Flood Database floods: DFO id, dates, flooded area, position
   gfd_footprints/<dfo_id>.json  each flood's satellite-observed footprint (1 km, simplified),
                               one file per flood so the replay loads only the one it shows
+  gfm_events.json             DFO floods since 2015 with a Copernicus GFM (Sentinel-1) extent
+  gfm_footprints/<dfo_id>.json  each one's maximum observed extent (~100 m, simplified)
   manifest.json               inputs (with checksums), outputs and build statistics
 
 Map positions, best first: the record's own coordinates; the mean centroid of the admin-2 units it
@@ -292,6 +295,29 @@ def load_gfd(path: Path | None, ne_feats, tree):
             "footprint": g is not None and not g.is_empty, "bbox": bbox,
         }
         events.append({k: v for k, v in ev.items() if v is not None})
+    events.sort(key=lambda e: (e["start"], int(e["id"]) if str(e["id"]).isdigit() else 0))
+    return events, extents
+
+
+def load_gfm(folder: Path, dfo_by_id: dict):
+    """Copernicus GFM (Sentinel-1) extents of DFO floods, fetched by scripts/fetch_gfm.py."""
+    events, extents = [], []
+    for p in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        f = json.loads(p.read_text(encoding="utf-8"))
+        pr, geo = f["properties"], f.get("geometry")
+        if pr.get("status") != "ok" or not geo:
+            continue
+        d = dfo_by_id.get(str(pr["dfo_id"])) or {}
+        g = shape(geo)
+        lon, lat = (d["lon"], d["lat"]) if d.get("lon") is not None else inside_point(g)
+        extents.append({"type": "Feature", "properties": {"id": pr["dfo_id"], "start": pr["start"], "km2": pr["floodedKm2"],
+                                                          "scenes": pr["scenes"], "source": "Copernicus GFM"}, "geometry": geo})
+        events.append({k: v for k, v in {
+            "id": pr["dfo_id"], "start": pr["start"], "end": pr["end"], "country": d.get("country") or pr.get("country"),
+            "iso": d.get("iso") or pr.get("iso"), "cause": d.get("cause"), "deaths": d.get("deaths"), "displaced": d.get("displaced"),
+            "floodedKm2": pr["floodedKm2"], "scenes": pr["scenes"], "sceneDates": pr["sceneDates"], "seenPct": pr["seenPct"],
+            "resM": pr["resM"], "lat": lat, "lon": lon, "bbox": [round(v, 3) for v in g.bounds],
+        }.items() if v is not None})
     events.sort(key=lambda e: (e["start"], int(e["id"]) if str(e["id"]).isdigit() else 0))
     return events, extents
 
@@ -727,8 +753,11 @@ def main() -> None:
                                                      lambda iso: (countries.get(iso) or {}).get("name") or ne_name.get(iso, iso))
     gfd, gfd_ext = load_gfd(gfd_path, ne_feats, ne_tree)
     dfo_ids = {d["id"] for d in dfo}
+    gfm, gfm_ext = load_gfm(RAW / "gfm", {d["id"]: d for d in dfo})
+    gfm_files = sorted((RAW / "gfm").glob("*.json")) if (RAW / "gfm").is_dir() else []
     print(f"  {len(dfo)} DFO floods ({sum(1 for d in dfo if d.get('emdat'))} linked to EM-DAT), {len(places)} places, {len(di_events)} DesInventar events")
     print(f"  {len(gfd)} GFD floods, {len(gfd_ext)} with footprints, {sum(1 for e in gfd if e['id'] in dfo_ids)} matching a DFO record")
+    print(f"  {len(gfm)} GFM extents from {len(gfm_files)} DFO floods fetched")
     country_feats = [{"type": "Feature", "properties": {"iso": c["iso"], "name": c["name"]},
                       "geometry": round_geom(mapping(c["geom"].simplify(0.05, preserve_topology=True)), 3)} for c in ne_feats]
     referenced = {g for f in floods for lv in (f.get("gadm") or {}).values() for g in lv}
@@ -775,6 +804,16 @@ def main() -> None:
         (OUT / "gfd_extents.geojson").unlink(missing_ok=True)  # replaced by the per-flood files
         outputs.append({"file": "data/derived/gfd_footprints/", "bytes": sum(x.stat().st_size for x in fp_dir.glob("*.json")),
                         "records": len(gfd_ext)})
+    if gfm:
+        outputs.append(write_json("gfm_events.json", gfm, len(gfm)))
+        fp_dir = OUT / "gfm_footprints"
+        fp_dir.mkdir(exist_ok=True)
+        for old in fp_dir.glob("*.json"):
+            old.unlink()
+        for feat in gfm_ext:
+            (fp_dir / f"{feat['properties']['id']}.json").write_text(json.dumps(feat, separators=(",", ":")), encoding="utf-8")
+        outputs.append({"file": "data/derived/gfm_footprints/", "bytes": sum(x.stat().st_size for x in fp_dir.glob("*.json")),
+                        "records": len(gfm_ext)})
     outputs.append(write_csv("admin_flood_frequency.csv", admin_rows))
 
     di_zips = sorted((RAW / "desinventar").glob("DI_export_*.zip"))
@@ -783,7 +822,8 @@ def main() -> None:
         "script": "scripts/build_derived.py",
         "inputs": [{"file": str(x.relative_to(ROOT)).replace("\\", "/"), "bytes": x.stat().st_size, "sha256": sha256(x)}
                    for x in (export, freq, africa, dfo_path, ne_path, places_path, gfd_path, *di_zips) if x]
-                  + ([{"file": "data/raw/gadm/", "files": gadm_files, "bytes": gadm_bytes}] if gadm_files else []),
+                  + ([{"file": "data/raw/gadm/", "files": gadm_files, "bytes": gadm_bytes}] if gadm_files else [])
+                  + ([{"file": "data/raw/gfm/", "files": len(gfm_files), "bytes": sum(x.stat().st_size for x in gfm_files)}] if gfm_files else []),
         "outputs": outputs,
         "stats": {
             "emdatRecords": total, "floods": len(floods), "located": dict(geo_stats), "unplaced": unplaced,
@@ -795,6 +835,8 @@ def main() -> None:
             "dfoWithoutCountry": sum(1 for d in dfo if not d.get("iso")),
             "desinventar": di_stats,
             "gfdFloods": len(gfd), "gfdWithFootprint": len(gfd_ext), "gfdMatchingDfo": sum(1 for e in gfd if e["id"] in dfo_ids),
+            "gfmFetched": len(gfm_files), "gfmWithExtent": len(gfm),
+            "gfmStatus": dict(collections.Counter(json.loads(x.read_text(encoding="utf-8"))["properties"].get("status") for x in gfm_files)),
         },
     }
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")

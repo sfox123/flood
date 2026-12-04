@@ -3,14 +3,26 @@
 // These are not event catalogues, so they add no rows to the archive. They feed
 // the 3D replay instead:
 //  - GFM (Global Flood Monitoring): Sentinel-1 flood extent, every pass, global,
-//    2015–present. Used as the "observed extent" mask that clips the water.
-//    API: https://api.gfm.eodc.eu/v2/ (free account). WMS/WCS also available.
+//    2015–present. `python scripts/fetch_gfm.py` fetches the maximum extent of each
+//    DFO flood since 2015 (API https://api.gfm.eodc.eu/v2/, free account) and
+//    scripts/build_derived.py writes data/derived/gfm_events.json plus one footprint
+//    per flood in gfm_footprints/<dfo_id>.json (served by /api/footprint?source=gfm).
+//    Each row carries the DFO number, so it merges with the DFO record.
 //  - GloFAS: modelled river discharge, 1979–present reanalysis + forecasts.
 //    Used as the hydrograph that drives the water level over time.
 //    Data via the EWDS / CDS API (Python cdsapi). scripts/fetch_glofas.py turns
 //    a point time-series into data/hydrographs/<eventId>.json, which
 //    /api/hydrograph/[id] serves to the replay.
+import type { FloodEvent } from "../../types";
 import type { FloodSourceAdapter } from "./types";
+import { daysBetween, mapCause, readText, regionFor, resolveDataPath } from "./util";
+
+const GFM_DERIVED = "data/derived/gfm_events.json";
+const GFM_URL = "https://global-flood.emergency.copernicus.eu/technical-information/glofas-gfm/";
+interface DerivedGfm {
+  id: string; start: string; end: string; country?: string; iso?: string; cause?: string; deaths?: number; displaced?: number;
+  floodedKm2: number; scenes: number; lat: number; lon: number;
+}
 
 export const gfmAdapter: FloodSourceAdapter = {
   id: "gfm",
@@ -19,36 +31,31 @@ export const gfmAdapter: FloodSourceAdapter = {
   coverage: "Global, every Sentinel-1 pass, 2015–present, 20 m",
   licence: "Copernicus free & open",
   url: "https://global-flood.emergency.copernicus.eu/technical-information/glofas-gfm/",
-  setupHint: "Create a GFM account and set GFM_API_USER / GFM_API_PASSWORD to fetch extents for replays.",
-  isConfigured: () => !!(process.env.GFM_API_USER && process.env.GFM_API_PASSWORD),
-  async load() {
-    return [];
+  setupHint: "Set GFM_API_USER / GFM_API_PASSWORD, run python scripts/fetch_gfm.py and then python scripts/build_derived.py.",
+  isConfigured: () => !!resolveDataPath(GFM_DERIVED),
+  async load({ yearMin = -Infinity, yearMax = Infinity }) {
+    const p = resolveDataPath(GFM_DERIVED);
+    if (!p) return [];
+    const out: FloodEvent[] = [];
+    for (const r of JSON.parse(readText(p)) as DerivedGfm[]) {
+      const year = +r.start.slice(0, 4);
+      if (year < yearMin || year > yearMax) continue;
+      const country = (r.country || "").split(",")[0].trim();
+      out.push({
+        id: `gfm-${r.id}`,
+        name: `${r.cause || "Flood"}, ${country || "unknown"} (GFM)`,
+        country, iso3: r.iso, region: regionFor(r.lat, r.lon), lat: r.lat, lon: r.lon, geo: "extent",
+        start: r.start, year, month: +r.start.slice(5, 7) - 1, durationDays: daysBetween(r.start, r.end),
+        cause: mapCause(r.cause ?? ""),
+        deaths: r.deaths ?? null, affected: r.displaced ?? null, damageUsdM: null, areaKm2: r.floodedKm2,
+        provenance: "observed",
+        // fetched for a DFO flood: link so the two records merge
+        sources: [{ source: "gfm", recordId: r.id, url: GFM_URL }, { source: "dfo", recordId: r.id }],
+      });
+    }
+    return out;
   },
 };
-
-/** Fetch GFM observed-flood products for an area and date window. Server side only. */
-export async function gfmProducts(bbox: [number, number, number, number], from: string, to: string) {
-  const user = process.env.GFM_API_USER, pass = process.env.GFM_API_PASSWORD;
-  if (!user || !pass) return null;
-  const api = "https://api.gfm.eodc.eu/v2";
-  const login = await fetch(`${api}/auth/login`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: user, password: pass }),
-  });
-  if (!login.ok) throw new Error(`GFM login ${login.status}`);
-  const { access_token } = (await login.json()) as { access_token: string };
-  // Register an AOI then list products in the window. See the GFM API docs for
-  // the current request shapes; they have changed between versions.
-  const [w, s, e, n] = bbox;
-  const aoi = await fetch(`${api}/aoi/create`, {
-    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${access_token}` },
-    body: JSON.stringify({ aoi_name: `iwmi-${Date.now()}`, description: "IWMI replay", user_id: user, geoJSON: { type: "Polygon", coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] } }),
-  });
-  if (!aoi.ok) throw new Error(`GFM aoi ${aoi.status}`);
-  const { aoi_id } = (await aoi.json()) as { aoi_id: string };
-  const prods = await fetch(`${api}/aoi/${aoi_id}/products?time=range&from=${from}T00:00:00&to=${to}T23:59:59`, { headers: { Authorization: `Bearer ${access_token}` } });
-  return prods.ok ? prods.json() : null;
-}
 
 export const glofasAdapter: FloodSourceAdapter = {
   id: "glofas",

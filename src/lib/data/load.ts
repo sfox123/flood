@@ -4,7 +4,7 @@ import { ensureAll } from "./remote";
 import type { EventsResponse, FloodEvent, SourceStatus } from "../types";
 
 /** The derived files the loaders read; in production they come from the data bucket. */
-const EVENT_FILES = ["emdat_floods.json", "dfo_floods.json", "desinventar_floods.json", "gfd_events.json"];
+const EVENT_FILES = ["emdat_floods.json", "dfo_floods.json", "desinventar_floods.json", "gfd_events.json", "gfm_events.json"];
 
 export async function loadAll(opts: { yearMin?: number; yearMax?: number; sample?: "auto" | "on" | "off" } = {}): Promise<EventsResponse> {
   await ensureAll(EVENT_FILES);
@@ -19,7 +19,7 @@ export async function loadAll(opts: { yearMin?: number; yearMax?: number; sample
         const rows = await a.load(opts);
         events.push(...rows);
         count = rows.length;
-        status = a.kind === "model" || (a.kind === "observed-extent" && a.id === "gfm") ? "Connected (feeds the 3D replay)" : `Loaded ${count.toLocaleString("en")} records`;
+        status = a.kind === "model" ? "Connected (feeds the 3D replay)" : `Loaded ${count.toLocaleString("en")} records`;
       } catch (e) {
         status = `Error: ${(e as Error).message}`;
       }

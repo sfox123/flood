@@ -27,6 +27,8 @@ data:upload` refreshes it (see "Production data" in the main README).
 | `countries.geojson` | Simplified Natural Earth country outlines |
 | `desinventar_floods.json` / `desinventar_admin_frequency.csv` | DesInventar flood records grouped into events, and per admin unit by decade |
 | `places.json` | GeoNames places ≥1,000 people, served to the replay by `/api/places` |
+| `gfd_events.json` / `gfd_footprints/` | Global Flood Database floods and one MODIS footprint per flood |
+| `gfm_events.json` / `gfm_footprints/` | DFO floods since 2015 with a Copernicus GFM (Sentinel-1) maximum extent, one footprint per flood |
 | `manifest.json` | Input checksums, output sizes, build statistics |
 
 Freely downloadable inputs (each in its own folder under `data/raw/`):
@@ -53,4 +55,5 @@ anything there is downloadable from the site.
 | `dfo_flood_records.csv` | Dartmouth Flood Observatory | Zenodo DOI 10.5281/zenodo.19288171 |
 | `gfd/gfd_footprints.geojson` | Global Flood Database footprints | `python scripts/export_gfd.py` (Earth Engine) → `build_derived.py` writes `gfd_events.json` + `gfd_footprints/<dfo_id>.json` |
 | `desinventar/*.csv` | DesInventar | per-country export + admin-unit lat/lon join |
+| `gfm/<dfo_id>.json` | Copernicus GFM (Sentinel-1) extents | `python scripts/fetch_gfm.py` (GFM account) → `build_derived.py` writes `gfm_events.json` + `gfm_footprints/<dfo_id>.json` |
 | `hydrographs/<eventId>.json` | GloFAS | `scripts/fetch_glofas.py` |

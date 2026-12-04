@@ -13,8 +13,8 @@ import type { FloodEvent, GeoPrecision, SourceId, SourceRef } from "../types";
 
 const RADIUS_KM = 250;
 const WINDOW_DAYS = 12;
-const IMPACT_PRIORITY: SourceId[] = ["emdat", "delta", "desinventar", "dfo", "gfd", "sample"];
-const EXTENT_PRIORITY: SourceId[] = ["gfd", "dfo", "gfm"];
+const IMPACT_PRIORITY: SourceId[] = ["emdat", "delta", "desinventar", "dfo", "gfd", "gfm", "sample"];
+const EXTENT_PRIORITY: SourceId[] = ["gfd", "gfm", "dfo"]; // measured flooded area before DFO's affected area
 const GEO_RANK: Record<GeoPrecision, number> = { point: 0, adm2: 1, extent: 2, adm1: 3, country: 4 };
 /** "Unrecorded" = no impact database (or curated sample) has the flood, whatever figures it carries. */
 const IMPACT_DBS = new Set<SourceId>(["emdat", "delta", "desinventar", "sample"]);

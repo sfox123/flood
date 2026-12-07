@@ -8,6 +8,7 @@ import LayersPanel from "./LayersPanel";
 import StatsPanel from "./StatsPanel";
 import Dock from "./Dock";
 import Swipe from "./Swipe";
+import MapLegend from "./MapLegend";
 
 const Globe = dynamic(() => import("./Globe"), { ssr: false });
 
@@ -16,6 +17,7 @@ export default function FloodApp() {
   const loadError = useStore((s) => s.loadError);
   const toast = useStore((s) => s.toast);
   const panels = useStore((s) => s.panels);
+  const view = useStore((s) => s.view);
   const [hover, setHover] = useState<{ x: number; y: number; html: string } | null>(null);
 
   useEffect(() => {
@@ -26,7 +28,7 @@ export default function FloodApp() {
   }, []);
 
   return (
-    <div className={`app ${panels.bottom ? "" : "dock-closed"} ${panels.right ? "" : "right-closed"}`}>
+    <div className={`app ${view === "flat" ? "light" : "dark"} ${panels.bottom ? "" : "dock-closed"} ${panels.right ? "" : "right-closed"}`}>
       <Globe onHover={setHover} />
       <div className="vignette" />
       <TopBar />
@@ -45,10 +47,11 @@ export default function FloodApp() {
           <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
         </svg>
       </button>
+      <MapLegend />
       <Swipe />
       {hover && <div className="tooltip" style={{ left: hover.x + 14, top: hover.y + 14 }} dangerouslySetInnerHTML={{ __html: hover.html }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
-      {loadError && <div className="toast" role="alert" style={{ borderColor: "rgba(255,59,92,.6)", color: "#fecdd3" }}>{loadError}</div>}
+      {loadError && <div className="toast" role="alert" style={{ borderColor: "rgba(255,59,92,.6)", color: "var(--t-pink)" }}>{loadError}</div>}
       {loading && (
         <div className="loading"><div><div className="ring" /><div>Loading the flood archive…</div></div></div>
       )}

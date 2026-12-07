@@ -22,8 +22,10 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
         if (disposed || !el.current) return;
         const token = process.env.NEXT_PUBLIC_CESIUM_ION_TOKEN || safeLocal("iwmiIonToken") || "";
         if (token) st().set({ ionToken: token });
+        const savedView = safeLocal("iwmiView");
+        if (savedView === "flat" || savedView === "globe") st().set({ view: savedView });
         const c = new GlobeController(C, el.current, {
-          onPickHex: (cell, ids) => st().set({ selectedHex: { cell, ids }, selectedId: null, tab: "dossier", panels: { ...st().panels, right: true } }),
+          onPickHex: (cell, ids, label) => st().set({ selectedHex: { cell, ids, label }, selectedId: null, tab: "dossier", panels: { ...st().panels, right: true } }),
           onPickEvent: (id) => st().selectEvent(id),
           onPickNothing: () => { if (st().mode === "world") st().set({ selectedHex: null }); },
           onHover,
@@ -67,6 +69,7 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
       if (s.events !== p.events || s.yearRange !== p.yearRange || s.causes !== p.causes || s.metric !== p.metric || s.includeDetected !== p.includeDetected || s.selectedHex?.cell !== p.selectedHex?.cell)
         c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), s.metric, s.selectedHex?.cell ?? null);
       if (s.viz !== p.viz) c.setVizStyle(s.viz);
+      if (s.view !== p.view) { safeSetLocal("iwmiView", s.view); void c.setMapView(s.view); }
       if (s.recenterSeq !== p.recenterSeq) c.recenter();
       if (s.layers.hex !== p.layers.hex || s.layers.pins !== p.layers.pins) c.setLayerVisibility({ hex: s.layers.hex, pins: s.layers.pins });
       if (s.basemap !== p.basemap || (s.basemap === "gibs" && s.selectedId !== p.selectedId)) c.setBasemap(s.basemap, eventDate(s.selectedId));
@@ -129,6 +132,7 @@ function safeArea() {
 function syncAll(c: GlobeController) {
   const s = useStore.getState();
   c.setVizStyle(s.viz);
+  void c.setMapView(s.view, false);
   c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), s.metric, s.selectedHex?.cell ?? null);
   c.setLayerVisibility({ hex: s.layers.hex, pins: s.layers.pins });
   c.setExaggeration(s.exag);
@@ -143,10 +147,8 @@ async function onModeChange(c: GlobeController, mode: "world" | "event", id: str
   const token = ++replayToken;
   const set = useStore.getState().set;
   if (mode === "world" || !id) {
-    c.stopReplay();
-    c.setWorldMode(true);
     c.setCompare(false, null);
-    c.flyHome();
+    void c.enterWorld();
     return;
   }
   const s = useStore.getState();

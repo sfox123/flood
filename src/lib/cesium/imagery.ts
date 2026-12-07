@@ -36,7 +36,16 @@ export function basemapProvider(C: CesiumNS, id: BasemapId, date?: string | null
   });
 }
 
-export function labelsProvider(C: CesiumNS): ImageryProvider {
+/** Place names: Esri's (made for imagery) in the replay, CARTO's light or dark label-only tiles on the world map. */
+export function labelsProvider(C: CesiumNS, kind: "esri" | "light" | "dark" = "esri"): ImageryProvider {
+  if (kind !== "esri") {
+    return new C.UrlTemplateImageryProvider({
+      url: `https://{s}.basemaps.cartocdn.com/${kind}_only_labels/{z}/{x}/{y}.png`,
+      subdomains: "abcd",
+      maximumLevel: 18,
+      credit: new C.Credit("Labels © OpenStreetMap contributors © CARTO"),
+    });
+  }
   return new C.UrlTemplateImageryProvider({
     url: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
     maximumLevel: 19,

@@ -3,6 +3,7 @@ import type { CauseId, FloodEvent, Metric, SourceStatus } from "./types";
 import { CAUSE_IDS, YEAR_MAX, YEAR_MIN, type BasemapId } from "./constants";
 import type { Hydro } from "./replay";
 import type { VizStyle } from "./cesium/hotspots";
+import type { MapView } from "./cesium/basinLayer";
 
 export type Mode = "world" | "event";
 export type Tab = "dossier" | "analytics" | "sources";
@@ -41,10 +42,13 @@ interface State {
   exag: number;
   layers: { hex: boolean; pins: boolean; water: boolean; extent: boolean; clip: boolean; depth: boolean; towns: boolean };
   viz: VizStyle;
+  /** World map: flat light basin map, or the dark globe of cells. The panels follow (light / dark). */
+  view: MapView;
   /** Bumped by the re-centre button; the globe flies home when it changes. */
   recenterSeq: number;
 
-  selectedHex: { cell: string; ids: string[] } | null;
+  /** The clicked hotspot cell or basin ("b:<index>") and its floods. */
+  selectedHex: { cell: string; ids: string[]; label?: string } | null;
   selectedId: string | null;
   tab: Tab;
   panels: { left: boolean; right: boolean; bottom: boolean };
@@ -87,7 +91,8 @@ export const useStore = create<State>((set, get) => ({
   ionToken: "",
   exag: 1.5,
   layers: { hex: true, pins: true, water: true, extent: false, clip: true, depth: false, towns: true },
-  viz: "beams",
+  viz: "cells",
+  view: "flat",
   recenterSeq: 0,
 
   selectedHex: null,

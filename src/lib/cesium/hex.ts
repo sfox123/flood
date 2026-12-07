@@ -15,6 +15,8 @@ export interface HexCell {
 }
 
 export const resForHeight = (h: number) => (h > 9e6 ? 1 : h > 3.5e6 ? 2 : h > 1.3e6 ? 3 : 4);
+/** Finer cells for the flat-cell mosaic on the globe. */
+export const cellResForHeight = (h: number) => (h > 7e6 ? 2 : h > 2.5e6 ? 3 : h > 9e5 ? 4 : 5);
 export const HEX_MAX_HEIGHT: Record<number, number> = { 1: 1.3e6, 2: 7e5, 3: 3e5, 4: 1.2e5 };
 
 export function metricValue(e: FloodEvent, m: Metric): number {
@@ -54,6 +56,19 @@ export function aggregateHex(events: FloodEvent[], metric: Metric, res: number):
     out.push({ cell, ids: g.ids, value: g.value, norm, lon, lat, boundary: b });
   });
   return out;
+}
+
+type RGB = [number, number, number];
+const hexRgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as RGB;
+
+/** The globe's cell ramp, low to high: slate, teal, sage, sand, orange, red. */
+export const CELL_RAMP = ["#2b4361", "#376a86", "#4b97a3", "#93c4ab", "#e6d68a", "#e79c5b", "#cf4f3c"];
+
+/** Linear blend through evenly spaced hex colour stops. Returns [r,g,b] 0-1. */
+export function rampOf(stops: string[], t: number): RGB {
+  const x = Math.max(0, Math.min(1, t)) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), k = x - i;
+  const a = hexRgb(stops[i]), b = hexRgb(stops[i + 1]);
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
 /** Sequential ramp: deep teal -> cyan -> amber -> rose. Returns [r,g,b] 0-1. */

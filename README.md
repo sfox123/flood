@@ -3,12 +3,15 @@
 A global flood archive and 3D flood replay on real satellite imagery, built
 with **Next.js 16 (App Router)** and **CesiumJS**.
 
-- **World archive**: every flood from 1900 to 2025 grouped into H3 cells on a
-  satellite globe, so thousands of events never overlap. Hotspots can be drawn
-  as light beams over a heat glow, a heat glow alone, pulsing dots, or
-  extruded hexagon columns; their size and colour show the number of floods,
-  deaths, people affected, damage, or floods nobody recorded. Zoom in and the
-  hotspots resolve into individual events. A timeline along the bottom filters by year and can play through
+- **World archive**: every flood from 1900 to 2025 on one of two maps, with a
+  switch between them (the flat map wraps into the globe):
+  - a **flat map** (light theme) of 1,341 river basins (HydroBASINS level 4),
+    shaded white to navy by the number of floods, deaths, people affected,
+    damage, or floods nobody recorded; click a basin for its floods;
+  - a **globe** (dark theme) where floods are grouped into H3 hexagon cells,
+    drawn as a flat mosaic (or light beams, a heat glow, pulsing dots or
+    extruded columns).
+  Zoom in and either map resolves into individual events. A timeline along the bottom filters by year and can play through
   125 years of floods.
 - **3D replay**: pick any flood and the app flies to it, samples the terrain,
   and raises data-driven flood water over real relief and imagery. A
@@ -124,6 +127,8 @@ app/
   api/events/route.ts                 Merged events from all configured sources
   api/sources/route.ts                Status of every adapter
   api/hydrograph/[id]/route.ts        GloFAS hydrograph for a replay (if fetched)
+  api/basins/route.ts                 River basins for the flat map (HydroBASINS)
+  api/footprint/route.ts              Observed flood footprint of one flood (GFD / GFM)
 src/components/
   FloodApp.tsx      Loads data, lays out the HUD
   Globe.tsx         Mounts Cesium, syncs the store to the globe, replay clock
@@ -131,16 +136,20 @@ src/components/
   LayersPanel.tsx   Basemaps, terrain, layers, filters, replay controls
   StatsPanel.tsx    Dossier, analytics, sources tabs
   Dock.tsx          1900–2025 timeline (world) and hydrograph (replay)
+  MapLegend.tsx     Map legend and the flat / globe switch
   Swipe.tsx         Before/after split handle
 src/lib/
   types.ts          FloodEvent and source schemas
   store.ts          App state (zustand)
   replay.ts         Hydrograph and satellite-coverage helpers
+  basins.ts         Loads the basins, places each flood in one, sums the measure
+  footprint.ts      Observed footprints for the replay: fetch, framing, rasterising
   cesium/
     loader.ts       Loads /cesium/Cesium.js at runtime (no bundling)
     controller.ts   Owns the viewer: imagery, terrain, camera, pins, picking
-    hex.ts          H3 aggregation and colour ramp
-    hotspots.ts     Hotspot styles: beams, heat glow, pulse dots, columns
+    hex.ts          H3 aggregation and colour ramps
+    basinLayer.ts   River basins: the flat map's shading, the globe's land
+    hotspots.ts     Globe cell styles: flat cells, beams, heat glow, pulse dots, columns
     heat.ts         Heat-glow imagery provider (density tiles drawn on demand)
     floodReplay.ts  The 3D water layer (terrain sampling, HAND, shader)
     scenes.ts       Curated replay settings (e.g. Ratnapura 2017)
@@ -156,6 +165,7 @@ scripts/
   fetch_glofas.py   Download a GloFAS discharge series for an event
   export_gfd.py     Export Global Flood Database footprints from Earth Engine (export_gfd.js: Code Editor fallback)
   fetch_gfm.py      Fetch Copernicus GFM (Sentinel-1) flood extents for the DFO floods since 2015
+  build_basins.py   Simplify HydroBASINS level 4 into data/derived/basins.json for the flat map
 data/               Your local data files (see data/README.md)
 ```
 
@@ -178,6 +188,7 @@ satellite-based ones, and keeps every source as a witness.
 | **Dartmouth Flood Observatory** | Large floods 1985–, area, severity | CSV from Zenodo [10.5281/zenodo.19288171](https://doi.org/10.5281/zenodo.19288171), set `DFO_CSV_PATH` | Check the record |
 | **Global Flood Database** (MODIS) | 913 satellite-mapped floods 2000–2018 | `python scripts/export_gfd.py` (Earth Engine-registered Cloud project), then `python scripts/build_derived.py`; footprints served by `/api/footprint?id=<DFO number>` | CC BY-NC 4.0 |
 | **Copernicus GFM** | Sentinel-1 flood extent, 2015– (maximum extent of each DFO flood) | Account at portal.gfm.eodc.eu, `GFM_API_USER` / `GFM_API_PASSWORD` in `.env.local`; `python scripts/fetch_gfm.py`, then `python scripts/build_derived.py`; footprints served by `/api/footprint?id=<DFO number>&source=gfm` | Free & open (credit Copernicus EMS) |
+| **HydroBASINS** (WWF / HydroSHEDS) | River basin outlines for the flat map | Level-4 zips from [hydrosheds.org](https://www.hydrosheds.org/products/hydrobasins) into `data/raw/hydrobasins/`, then `python scripts/build_basins.py` | Free with attribution |
 | **Copernicus GloFAS** | River discharge 1979– | `scripts/fetch_glofas.py` writes `data/hydrographs/<eventId>.json` | Free & open |
 
 `INCLUDE_SAMPLE=0` turns the sample off once real data is loaded (by default

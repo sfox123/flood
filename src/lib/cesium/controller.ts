@@ -1,6 +1,6 @@
 // Owns the Cesium viewer. React components talk to the globe only through
 // this class, which keeps the imperative 3D code out of the render cycle.
-import type { Viewer, ImageryLayer, PointPrimitiveCollection, LabelCollection, ScreenSpaceEventHandler, Cartesian3 } from "cesium";
+import type { Viewer, ImageryLayer, PointPrimitiveCollection, LabelCollection, ScreenSpaceEventHandler, Cartesian3, TerrainProvider } from "cesium";
 import { latLngToCell } from "h3-js";
 import type { CesiumNS } from "./loader";
 import type { FloodEvent, Metric } from "../types";
@@ -8,14 +8,17 @@ import type { BasemapId } from "../constants";
 import { CAUSES } from "../constants";
 import { basemapProvider, gibsDate, gibsProvider, labelsProvider } from "./imagery";
 import { makeFreeTerrain } from "./terrain";
-import { aggregateHex, resForHeight, type HexCell } from "./hex";
+import { aggregateHex, cellResForHeight, resForHeight, type HexCell } from "./hex";
+import { BasinLayer, type MapView } from "./basinLayer";
+import { aggregateBasins, assignBasins, basinName, loadBasins, type BasinAgg } from "../basins";
 import { HotspotLayer, type VizStyle } from "./hotspots";
 import { FloodReplay } from "./floodReplay";
 import type { Footprint } from "../footprint";
 import type { SceneConfig } from "./scenes";
 
 export interface GlobeHandlers {
-  onPickHex(cell: string, ids: string[]): void;
+  /** A hotspot cell ("<h3 index>") or basin ("b:<index>") was clicked. */
+  onPickHex(cell: string, ids: string[], label?: string): void;
   onPickEvent(id: string): void;
   onPickNothing(): void;
   onHover(info: { x: number; y: number; html: string } | null): void;
@@ -30,6 +33,14 @@ export const HOME = { lon: 35, lat: 12 };
 const R_EARTH = 6378137;
 /** Below this height, zooming out leaves the camera tilt alone. */
 const LEVEL_FROM = 1.5e6;
+/** Metres per degree of longitude in Cesium's 2D (geographic) projection. */
+const M_PER_DEG = (Math.PI * R_EARTH) / 180;
+/** The world map's frame: all land from Tierra del Fuego to the Arctic coast. */
+const WORLD = { w: -180, e: 180, s: -57, n: 83 };
+const LOOK = {
+  flat: { ocean: "#eef2f6", space: "#eef2f6" },
+  globe: { ocean: "#0e1622", space: "#060b13" },
+};
 
 export class GlobeController {
   readonly C: CesiumNS;
@@ -40,6 +51,16 @@ export class GlobeController {
   private compare: ImageryLayer | null = null;
   private compareDate = "";
   private spots: HotspotLayer;
+  private basins: BasinLayer;
+  private basinAgg = new Map<number, BasinAgg>();
+  private mapView: MapView = "flat";
+  private vizStyle: string = "cells";
+  private labelsKind: "esri" | "light" | "dark" | null = null;
+  private labelsOn = false;
+  private ionTerrain: TerrainProvider | null = null;
+  private freeTerrain: TerrainProvider;
+  private flatTerrain: TerrainProvider;
+  private morphing: Promise<void> | null = null;
   private hexCells = new Map<string, HexCell>();
   private hexRes = -1;
   private pins: PointPrimitiveCollection;
@@ -61,9 +82,12 @@ export class GlobeController {
     this.h = handlers;
     C.Ion.defaultAccessToken = ionToken || "";
     this.base = new C.ImageryLayer(basemapProvider(C, "esri"));
+    this.freeTerrain = makeFreeTerrain(C, () => this.terrainError());
+    this.flatTerrain = new C.EllipsoidTerrainProvider();
     this.viewer = new C.Viewer(container, {
       baseLayer: this.base,
-      terrainProvider: makeFreeTerrain(C, () => this.terrainError()),
+      terrainProvider: this.flatTerrain, // the world map needs no relief; the replay switches to real terrain
+      mapMode2D: C.MapMode2D.INFINITE_SCROLL,
       animation: false, timeline: false, geocoder: false, homeButton: false, sceneModePicker: false,
       baseLayerPicker: false, navigationHelpButton: false, fullscreenButton: false, infoBox: false,
       selectionIndicator: false, requestRenderMode: false,
@@ -76,12 +100,21 @@ export class GlobeController {
     if (scene.skyAtmosphere) scene.skyAtmosphere.show = true;
     scene.backgroundColor = C.Color.fromCssColorString("#060b13");
     v.creditDisplay.addStaticCredit(new C.Credit("Terrain: AWS Terrain Tiles (Mapzen)"));
+    v.creditDisplay.addStaticCredit(new C.Credit("Basins: HydroBASINS, WWF / HydroSHEDS"));
     this.watchImagery(this.base);
 
     this.pins = scene.primitives.add(new C.PointPrimitiveCollection()) as PointPrimitiveCollection;
     this.pinLabels = scene.primitives.add(new C.LabelCollection()) as LabelCollection;
 
+    this.basins = new BasinLayer(C, v);
     this.spots = new HotspotLayer(C, v, () => { if (this.labels) v.imageryLayers.raiseToTop(this.labels); });
+    void loadBasins().then((b) => {
+      if (this.viewer.isDestroyed() || !b.length) return;
+      this.basins.setBasins(b);
+      this.basins.setView(this.mapView);
+      this.refreshBasins();
+    });
+    this.applyLook();
     this.exactOrientationGetters();
 
     const home = this.homeView();
@@ -98,9 +131,10 @@ export class GlobeController {
       const now = performance.now();
       if (now - lastOcc < 120 || (!this.pins.show && !this.pinLabels.show)) return;
       lastOcc = now;
+      const flat = scene.mode !== C.SceneMode.SCENE3D; // no far side on the flat map
       const occ = new C.EllipsoidalOccluder(C.Ellipsoid.WGS84, v.camera.positionWC);
-      for (let i = 0; i < this.pins.length; i++) { const p = this.pins.get(i); p.show = occ.isPointVisible(p.position); }
-      for (let i = 0; i < this.pinLabels.length; i++) { const l = this.pinLabels.get(i); l.show = occ.isPointVisible(l.position); }
+      for (let i = 0; i < this.pins.length; i++) { const p = this.pins.get(i); p.show = flat || occ.isPointVisible(p.position); }
+      for (let i = 0; i < this.pinLabels.length; i++) { const l = this.pinLabels.get(i); l.show = flat || occ.isPointVisible(l.position); }
     });
 
     this.handler = new C.ScreenSpaceEventHandler(scene.canvas);
@@ -114,6 +148,77 @@ export class GlobeController {
     }, C.ScreenSpaceEventType.MOUSE_MOVE);
 
     if (ionToken) void this.setTerrain(ionToken);
+  }
+
+  // ---------------------------------------------------------------- world map: flat or globe
+  private get is2D() { return this.viewer.scene.mode === this.C.SceneMode.SCENE2D; }
+
+  /** Switch the world map between the flat basin map and the globe of cells (animated morph). */
+  async setMapView(v: MapView, animate = true) {
+    const changed = v !== this.mapView;
+    this.mapView = v;
+    this.basins.setView(v);
+    this.applyLook();
+    this.refreshBasins();
+    if (v === "globe") this.buildHex(true, true);
+    this.applyVisibility();
+    if (!this.worldMode) return;
+    await this.morphTo(v === "flat" ? "2d" : "3d", animate && changed ? 1.6 : 0);
+    if (this.worldMode && this.mapView === v) this.flyHome(animate && changed ? 1.0 : 0);
+  }
+
+  /** Resolves when the scene is in 2D / 3D. */
+  private morphTo(to: "2d" | "3d", seconds: number): Promise<void> {
+    const C = this.C, scene = this.viewer.scene;
+    const target = to === "2d" ? C.SceneMode.SCENE2D : C.SceneMode.SCENE3D;
+    const run = async () => {
+      if (scene.mode === target) return;
+      if (scene.mode === C.SceneMode.MORPHING) scene.completeMorph();
+      if (scene.mode === target) return;
+      await new Promise<void>((res) => {
+        const off = scene.morphComplete.addEventListener(() => { off(); res(); });
+        if (to === "2d") scene.morphTo2D(seconds); else scene.morphTo3D(seconds);
+      });
+    };
+    const p = (this.morphing ?? Promise.resolve()).then(run);
+    this.morphing = p.finally(() => { if (this.morphing === p) this.morphing = null; });
+    return p;
+  }
+
+  /** Colours, imagery and atmosphere for the current mode and map view. */
+  private applyLook() {
+    const C = this.C, scene = this.viewer.scene, g = scene.globe;
+    const world = this.worldMode, look = LOOK[this.mapView];
+    this.base.show = !world;
+    g.baseColor = C.Color.fromCssColorString(world ? look.ocean : "#0b1a2e");
+    scene.backgroundColor = C.Color.fromCssColorString(world ? look.space : "#060b13");
+    g.showGroundAtmosphere = !world;
+    g.depthTestAgainstTerrain = !world || this.mapView === "globe";
+    scene.fog.enabled = !world;
+    if (scene.skyAtmosphere) scene.skyAtmosphere.show = !world;
+    if (scene.sun) scene.sun.show = !world;
+    if (scene.moon) scene.moon.show = !world;
+    if (scene.skyBox) scene.skyBox.show = !world;
+    this.viewer.terrainProvider = world ? this.flatTerrain : this.ionTerrain ?? this.freeTerrain;
+    this.syncLabels();
+  }
+
+  private syncLabels() {
+    const layers = this.viewer.imageryLayers;
+    const kind = !this.labelsOn ? null : !this.worldMode ? "esri" : this.mapView === "flat" ? "light" : "dark";
+    if (kind === this.labelsKind) { if (this.labels) layers.raiseToTop(this.labels); return; }
+    if (this.labels) { layers.remove(this.labels, true); this.labels = null; }
+    this.labelsKind = kind;
+    if (kind) this.labels = layers.addImageryProvider(labelsProvider(this.C, kind));
+  }
+
+  /** Recolour the basins for the current floods and measure. */
+  private refreshBasins() {
+    if (!this.basins.loaded) return;
+    const assign = assignBasins(this.events, this.basins.all);
+    this.basinAgg = aggregateBasins(this.events, this.metric, assign);
+    const sel = this.selectedCell?.startsWith("b:") ? Number(this.selectedCell.slice(2)) : -1;
+    this.basins.update(this.basinAgg, sel);
   }
 
   // ---------------------------------------------------------------- imagery
@@ -136,10 +241,8 @@ export class GlobeController {
   }
 
   setLabels(on: boolean) {
-    const layers = this.viewer.imageryLayers;
-    if (on && !this.labels) this.labels = layers.addImageryProvider(labelsProvider(this.C));
-    else if (!on && this.labels) { layers.remove(this.labels, true); this.labels = null; }
-    if (this.labels) layers.raiseToTop(this.labels);
+    this.labelsOn = on;
+    this.syncLabels();
   }
 
   /** Before/after swipe: MODIS 7-2-1 false colour (water = dark blue) on the right of the split. */
@@ -167,19 +270,22 @@ export class GlobeController {
     this.h.onStatus("Terrain tiles could not be reached, so the 3D relief may be flat. The app needs internet access to AWS terrain tiles.");
   }
 
+  /** Relief for the replay: Cesium World Terrain with an ion token, else free AWS tiles. */
   async setTerrain(ionToken?: string): Promise<boolean> {
     const C = this.C;
+    let ok = !ionToken;
+    this.ionTerrain = null;
     if (ionToken) {
       try {
         C.Ion.defaultAccessToken = ionToken;
-        this.viewer.terrainProvider = await C.createWorldTerrainAsync();
-        return true;
+        this.ionTerrain = await C.createWorldTerrainAsync();
+        ok = true;
       } catch {
         this.h.onStatus("That Cesium ion token did not work. Using the free AWS terrain instead.");
       }
     }
-    this.viewer.terrainProvider = makeFreeTerrain(C, () => this.terrainError());
-    return !ionToken;
+    if (!this.worldMode) this.viewer.terrainProvider = this.ionTerrain ?? this.freeTerrain;
+    return ok;
   }
 
   setExaggeration(x: number) {
@@ -195,6 +301,7 @@ export class GlobeController {
     this.byId = new Map(events.map((e) => [e.id, e]));
     this.buildHex(true, true);
     this.buildPins();
+    this.refreshBasins();
   }
 
   setLayerVisibility(v: { hex: boolean; pins: boolean }) {
@@ -203,33 +310,59 @@ export class GlobeController {
   }
 
   setVizStyle(s: VizStyle) {
+    this.vizStyle = s;
     this.spots.setStyle(s);
+    this.buildHex(true, false);
   }
 
+  /** World map on/off. Leaving the replay morphs back to the flat map when that is the chosen view. */
   setWorldMode(on: boolean) {
     this.worldMode = on;
+    this.applyLook();
     this.applyVisibility();
+  }
+
+  /** Back to the world map from a replay: the chosen view, then the home framing. */
+  async enterWorld() {
+    this.stopReplay();
+    this.setWorldMode(true);
+    const flat = this.mapView === "flat";
+    await this.morphTo(flat ? "2d" : "3d", flat ? 1.4 : 0);
+    if (this.worldMode) this.flyHome(flat ? 0.8 : 2);
   }
 
   private camHeight() {
     return this.viewer.camera.positionCartographic.height;
   }
 
+  /** Comparable "height" in 2D too, where zoom is the frustum width rather than the camera height. */
+  private zoomHeight() {
+    if (!this.is2D) return this.camHeight();
+    const f = this.viewer.camera.frustum as { right?: number; left?: number };
+    return ((f.right ?? 0) - (f.left ?? 0)) / 1.15;
+  }
+
+  private hexResFor(h: number) {
+    return this.vizStyle === "cells" ? cellResForHeight(h) : resForHeight(h);
+  }
+
   private applyVisibility() {
-    const h = this.camHeight();
-    this.spots.setVisible(this.worldMode && this.show.hex);
+    const h = this.zoomHeight(), globe = this.mapView === "globe";
+    this.spots.setVisible(this.worldMode && globe && this.show.hex);
+    this.basins.setVisible(this.worldMode);
     this.pins.show = this.worldMode && this.show.pins && h < 4.5e6;
     this.pinLabels.show = this.worldMode && h < 9e6;
   }
 
   private onCamera() {
-    const res = resForHeight(this.camHeight());
+    const res = this.hexResFor(this.zoomHeight());
     if (res !== this.hexRes) this.buildHex(false, false);
     this.applyVisibility();
   }
 
   private buildHex(force: boolean, dataChanged: boolean) {
-    const res = resForHeight(this.camHeight());
+    if (this.mapView !== "globe") { this.hexRes = -1; this.hexCells.clear(); return; }
+    const res = this.hexResFor(this.zoomHeight());
     if (!force && res === this.hexRes) return;
     this.hexRes = res;
     const cells = aggregateHex(this.events, this.metric, res);
@@ -249,7 +382,7 @@ export class GlobeController {
         position: C.Cartesian3.fromDegrees(e.lon, e.lat, 50),
         pixelSize: size,
         color: e.detectedOnly ? C.Color.fromCssColorString("#c084fc") : C.Color.fromCssColorString(CAUSES[e.cause].color),
-        outlineColor: C.Color.fromCssColorString("#020617"),
+        outlineColor: C.Color.fromCssColorString(this.mapView === "flat" ? "#ffffff" : "#020617"),
         outlineWidth: 1.5,
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       });
@@ -277,9 +410,13 @@ export class GlobeController {
   private pickId(pos: InstanceType<CesiumNS["Cartesian2"]>): string | null {
     const scene = this.viewer.scene;
     const p = scene.pick(pos) as { id?: unknown } | undefined;
-    if (p && typeof p.id === "string") return p.id;
+    if (p && typeof p.id === "string") {
+      if (!p.id.startsWith("basin:")) return p.id;
+      // basins are clickable on the flat map; on the globe they are only the land under the cells
+      if (this.mapView === "flat") return this.worldMode ? "b:" + p.id.split(":")[1] : null;
+    }
     // thin beams and the heat glow are hard to hit: fall back to the hotspot cell under the cursor
-    if (!this.worldMode || !this.show.hex || !this.hexCells.size) return null;
+    if (!this.worldMode || this.mapView !== "globe" || !this.show.hex || !this.hexCells.size) return null;
     const ray = this.viewer.camera.getPickRay(pos);
     const hit = ray && scene.globe.pick(ray, scene);
     if (!hit) return null;
@@ -291,7 +428,10 @@ export class GlobeController {
   private click(pos: InstanceType<CesiumNS["Cartesian2"]>) {
     const id = this.pickId(pos);
     if (!id) return this.h.onPickNothing();
-    if (id.startsWith("hex:")) {
+    if (id.startsWith("b:")) {
+      const idx = Number(id.slice(2)), b = this.basins.basin(idx);
+      if (b) this.h.onPickHex(id, this.basinAgg.get(idx)?.ids ?? [], basinName(b));
+    } else if (id.startsWith("hex:")) {
       const c = this.hexCells.get(id.slice(4));
       if (c) { this.h.onPickHex(c.cell, c.ids); this.centreOn(c.lon, c.lat); }
     } else if (id.startsWith("ev:")) this.h.onPickEvent(id.slice(3));
@@ -301,7 +441,17 @@ export class GlobeController {
     if (!this.worldMode) return this.h.onHover(null);
     const id = this.pickId(pos);
     if (!id) return this.h.onHover(null);
-    if (id.startsWith("hex:")) {
+    if (id.startsWith("b:")) {
+      const idx = Number(id.slice(2)), b = this.basins.basin(idx);
+      if (!b) return this.h.onHover(null);
+      const evs = (this.basinAgg.get(idx)?.ids ?? []).map((i) => this.byId.get(i)!).filter(Boolean);
+      const deaths = evs.reduce((a, e) => a + (e.deaths ?? 0), 0);
+      const yrs = evs.map((e) => e.year);
+      this.h.onHover({
+        x: pos.x, y: pos.y,
+        html: `<b>${esc(basinName(b))}</b><br/>${b.km2.toLocaleString("en")} km²<br/>${evs.length ? `${evs.length} flood${evs.length === 1 ? "" : "s"} · ${Math.min(...yrs)}–${Math.max(...yrs)}<br/>${deaths.toLocaleString("en")} deaths recorded<br/><span class="mute">Click for the list</span>` : '<span class="mute">No floods in the current filters</span>'}`,
+      });
+    } else if (id.startsWith("hex:")) {
       const c = this.hexCells.get(id.slice(4));
       if (!c) return this.h.onHover(null);
       const evs = c.ids.map((i) => this.byId.get(i)!).filter(Boolean);
@@ -390,6 +540,7 @@ export class GlobeController {
 
   /** Bring a clicked hotspot to the centre without changing how far out the camera is. */
   private centreOn(lon: number, lat: number) {
+    if (this.viewer.scene.mode !== this.C.SceneMode.SCENE3D) return;
     const h = this.camHeight();
     if (h > 3e6) {
       const pos = this.C.Cartesian3.fromDegrees(lon, lat, h);
@@ -424,10 +575,35 @@ export class GlobeController {
   private exactOrientationGetters() {
     const cam = this.viewer.camera, C = this.C;
     const hpr = () => this.toHpr(cam.positionWC, cam.directionWC, cam.upWC);
-    const def = (name: "heading" | "pitch" | "roll", f: () => number) => Object.defineProperty(cam, name, { get: f, configurable: true });
+    const proto = Object.getPrototypeOf(cam);
+    const is3D = () => this.viewer.scene.mode === C.SceneMode.SCENE3D;
+    // 2D and the morph keep Cesium's own getters, which their camera code relies on
+    const def = (name: "heading" | "pitch" | "roll", f: () => number) => {
+      const orig = Object.getOwnPropertyDescriptor(proto, name)!.get!;
+      Object.defineProperty(cam, name, { get: () => (is3D() ? f() : orig.call(cam)), configurable: true });
+    };
     def("heading", () => C.Math.zeroToTwoPi(hpr().heading));
     def("pitch", () => hpr().pitch);
     def("roll", () => hpr().roll);
+  }
+
+  /**
+   * 2D: camera centre and frustum width (m) that put [lon, lat] in the middle of the clear
+   * area with `widthDeg` degrees across the whole window.
+   */
+  private view2D(lon: number, lat: number, widthDeg: number) {
+    const { W, H, a } = this.viewGeometry();
+    const s = widthDeg / W; // degrees per pixel
+    const dx = W / 2 - (a.left + (W - a.left - a.right) / 2), dy = H / 2 - (a.top + (H - a.top - a.bottom) / 2);
+    return this.C.Cartesian3.fromDegrees(lon + dx * s, Math.max(-85, Math.min(85, lat - dy * s)), widthDeg * M_PER_DEG);
+  }
+
+  /** 2D: the whole world map fitted into the clear area. */
+  private home2D() {
+    const { W, H, a } = this.viewGeometry();
+    const cw = Math.max(200, W - a.left - a.right), ch = Math.max(150, H - a.top - a.bottom);
+    const s = Math.max((WORLD.e - WORLD.w) / cw, (WORLD.n - WORLD.s) / ch) * 1.04;
+    return this.view2D((WORLD.w + WORLD.e) / 2, (WORLD.s + WORLD.n) / 2, s * W);
   }
 
   private homeView() {
@@ -441,6 +617,7 @@ export class GlobeController {
     const h = this.camHeight(), prev = this.prevHeight;
     this.prevHeight = h;
     const cam = this.viewer.camera, C = this.C;
+    if (this.viewer.scene.mode !== C.SceneMode.SCENE3D) return;
     if (this.flying || !this.worldMode || h <= prev || prev < LEVEL_FROM || !C.Matrix4.equals(cam.transform, C.Matrix4.IDENTITY)) return;
     const target = this.centredOrientation(cam.positionWC);
     const homeH = this.homeHeight();
@@ -461,6 +638,13 @@ export class GlobeController {
   }
 
   flyHome(duration = 2) {
+    if (this.is2D) {
+      const destination = this.home2D();
+      if (duration <= 0) this.viewer.camera.setView({ destination });
+      else this.fly({ destination, duration });
+      return;
+    }
+    if (this.viewer.scene.mode !== this.C.SceneMode.SCENE3D) return;
     const home = this.homeView();
     this.fly({ destination: home.destination, orientation: home.orientation, duration });
   }
@@ -473,12 +657,15 @@ export class GlobeController {
 
   /** Selecting a flood: fly in so it sits in the middle of the clear map area. */
   flyToEvent(e: FloodEvent) {
+    if (this.is2D) return this.fly({ destination: this.view2D(e.lon, e.lat, 40), duration: 1.6 });
     this.flyToPoint(e.lon, e.lat, 1.6e6, 55, 2);
   }
 
   // ---------------------------------------------------------------- replay
   async startReplay(cfg: SceneConfig, exag: number, peakRise: number, footprint: Footprint | null = null): Promise<FloodReplay> {
     this.stopReplay();
+    this.setWorldMode(false);
+    await this.morphTo("3d", this.is2D ? 1.2 : 0);
     const r = new FloodReplay(this.C, this.viewer, cfg);
     this.replay = r;
     r.flyTo();
@@ -499,6 +686,7 @@ export class GlobeController {
   destroy() {
     this.handler.destroy();
     this.spots.destroy();
+    this.basins.destroy();
     this.stopReplay();
     if (!this.viewer.isDestroyed()) this.viewer.destroy();
   }

@@ -118,9 +118,9 @@ function EventCard({ ev }: { ev: FloodEvent }) {
         <button className="btn primary" onClick={() => openReplay(ev.id)}>3D ▶</button>
       </div>
       <div className="stats3">
-        <div className="stat"><span>Deaths</span><b style={{ color: "#fb7185" }}>{fmt(ev.deaths)}</b></div>
+        <div className="stat"><span>Deaths</span><b style={{ color: "var(--t-rose)" }}>{fmt(ev.deaths)}</b></div>
         <div className="stat"><span>Affected</span><b>{fmt(ev.affected)}</b></div>
-        <div className="stat"><span>Damage</span><b style={{ color: "#fcd34d" }}>{fmtMoney(ev.damageUsdM)}</b></div>
+        <div className="stat"><span>Damage</span><b style={{ color: "var(--t-amber)" }}>{fmtMoney(ev.damageUsdM)}</b></div>
       </div>
       <div className="stats3" style={{ borderTop: 0, marginTop: 4, paddingTop: 4 }}>
         <div className="stat"><span>Area</span><b>{ev.areaKm2 ? `${fmt(ev.areaKm2)} km²` : "n/a"}</b></div>
@@ -132,8 +132,8 @@ function EventCard({ ev }: { ev: FloodEvent }) {
           Map position: {ev.geo === "extent" ? "centre of the mapped flood area (DFO)." : <>centre of the {ev.geo === "adm2" ? "district(s)" : ev.geo === "adm1" ? "province(s)" : "country"} the record names. The source gives no coordinates.</>}
         </p>
       )}
-      {ev.note && <p className="note" style={{ color: "#fcd34d" }}>{ev.note}</p>}
-      {ev.location && <p className="note" style={{ color: "#64748b" }}>{ev.location.length > 220 ? ev.location.slice(0, 220) + "…" : ev.location}</p>}
+      {ev.note && <p className="note" style={{ color: "var(--t-amber)" }}>{ev.note}</p>}
+      {ev.location && <p className="note" style={{ color: "var(--dim)" }}>{ev.location.length > 220 ? ev.location.slice(0, 220) + "…" : ev.location}</p>}
       <ProvBadges ev={ev} />
     </div>
   );
@@ -151,12 +151,12 @@ function ReplayCard({ ev }: { ev: FloodEvent }) {
         <h3>{title(ev)}</h3>
         <div className="m">{ev.country} · {MONTHS[ev.month]} {ev.year} · scenario: {SCENARIOS[scenario].label}</div>
         <div className="stats3">
-          <div className="stat"><span>Deaths</span><b style={{ color: "#fb7185" }}>{fmt(ev.deaths)}</b></div>
+          <div className="stat"><span>Deaths</span><b style={{ color: "var(--t-rose)" }}>{fmt(ev.deaths)}</b></div>
           <div className="stat"><span>Affected</span><b>{fmt(ev.affected)}</b></div>
-          <div className="stat"><span>Peak rise</span><b style={{ color: "#67e8f9" }}>{replay ? `${(replay.maxRise * SCENARIOS[scenario].mult).toFixed(1)} m` : "…"}</b></div>
+          <div className="stat"><span>Peak rise</span><b style={{ color: "var(--t-cyan)" }}>{replay ? `${(replay.maxRise * SCENARIOS[scenario].mult).toFixed(1)} m` : "…"}</b></div>
         </div>
         <ProvBadges ev={ev} />
-        {replay?.status && <p className="note" style={{ color: "#fcd34d" }}>{replay.status}</p>}
+        {replay?.status && <p className="note" style={{ color: "var(--t-amber)" }}>{replay.status}</p>}
       </div>
       {replay && replay.towns.length > 0 && (
         <div className="card">
@@ -239,8 +239,8 @@ function Analytics() {
             const h = (d.n / maxN) * 88;
             return (
               <g key={d.d}>
-                <rect x={10 + i * bw + 2} y={98 - h} width={bw - 4} height={h} rx={2} fill="#00e5ff" fillOpacity={0.35 + 0.5 * (d.n / maxN)} />
-                <text x={10 + i * bw + bw / 2} y={112} textAnchor="middle" fill="#94a3b8" fontSize="8" fontFamily="JetBrains Mono">{String(d.d).slice(2)}s</text>
+                <rect x={10 + i * bw + 2} y={98 - h} width={bw - 4} height={h} rx={2} fill="var(--bar)" fillOpacity={0.35 + 0.5 * (d.n / maxN)} />
+                <text x={10 + i * bw + bw / 2} y={112} textAnchor="middle" fill="var(--mute)" fontSize="8" fontFamily="JetBrains Mono">{String(d.d).slice(2)}s</text>
               </g>
             );
           })}
@@ -261,7 +261,7 @@ function Analytics() {
         {regions.map(([r, v]) => (
           <div key={r} className="town">
             <b style={{ fontWeight: 500 }}>{r}</b>
-            <span><span style={{ color: "#67e8f9" }}>{v.n}</span> · <span style={{ color: "#d8b4fe" }}>{v.un}</span></span>
+            <span><span style={{ color: "var(--t-cyan)" }}>{v.n}</span> · <span style={{ color: "var(--t-purple)" }}>{v.un}</span></span>
           </div>
         ))}
       </div>

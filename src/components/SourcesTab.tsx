@@ -49,7 +49,7 @@ export default function SourcesTab() {
       {inv.storage.error && (
         <div className="card warn">
           <div className="label">Data bucket unreachable</div>
-          <p className="note" style={{ color: "#fecdd3", marginTop: 0 }}>
+          <p className="note" style={{ color: "var(--t-pink)", marginTop: 0 }}>
             Could not list <span className="mono">s3://{inv.storage.bucket}</span>: {inv.storage.error}. Check FLOOD_DATA_ROLE_ARN and the role's trust policy.
           </p>
         </div>
@@ -58,10 +58,10 @@ export default function SourcesTab() {
       {exposed.length > 0 && (
         <div className="card warn">
           <div className="label">Licence warning</div>
-          <p className="note" style={{ color: "#fecdd3", marginTop: 0 }}>
+          <p className="note" style={{ color: "var(--t-pink)", marginTop: 0 }}>
             These files are in <span className="mono">public/</span>, so anyone can download them from the site, and their licences forbid redistribution. Move them to <span className="mono">data/raw/</span>:
           </p>
-          {exposed.map((p) => <div key={p} className="mono ds-file" style={{ color: "#fda4af" }}>{p.slice(7)}</div>)}
+          {exposed.map((p) => <div key={p} className="mono ds-file" style={{ color: "var(--t-pink)" }}>{p.slice(7)}</div>)}
         </div>
       )}
 
@@ -140,7 +140,7 @@ function LoadedNote() {
   const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
   return (
     <p className="note">
-      The map shows <b style={{ color: "#e2e8f0" }}>{total.toLocaleString("en")} floods</b> from real records: {list}, merged where they describe the same flood.
+      The map shows <b style={{ color: "var(--ink)" }}>{total.toLocaleString("en")} floods</b> from real records: {list}, merged where they describe the same flood.
     </p>
   );
 }
@@ -190,7 +190,7 @@ function Dataset({ d }: { d: DatasetStatus }) {
         <dt>Coverage</dt><dd>{d.coverage}</dd>
         <dt>Format</dt><dd>{d.format}</dd>
         <dt>Access</dt><dd>{ACCESS[d.access]} · {d.licence}</dd>
-        {d.simulatedNow && !present && <><dt>Today</dt><dd style={{ color: "#d8b4fe" }}>{d.simulatedNow}</dd></>}
+        {d.simulatedNow && !present && <><dt>Today</dt><dd style={{ color: "var(--t-purple)" }}>{d.simulatedNow}</dd></>}
         {present && (
           <>
             <dt>In system</dt>
@@ -205,7 +205,7 @@ function Dataset({ d }: { d: DatasetStatus }) {
           </>
         )}
         {present && d.gaps && d.gaps.length > 0 && (
-          <><dt style={{ color: "#fcd34d" }}>Open issues</dt><dd><ul>{d.gaps.map((g) => <li key={g}>{g}</li>)}</ul></dd></>
+          <><dt style={{ color: "var(--t-amber)" }}>Open issues</dt><dd><ul>{d.gaps.map((g) => <li key={g}>{g}</li>)}</ul></dd></>
         )}
         {present && d.caveats && d.caveats.length > 0 && (
           <><dt>Caveats</dt><dd className="mute"><ul>{d.caveats.map((g) => <li key={g}>{g}</li>)}</ul></dd></>

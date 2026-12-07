@@ -53,18 +53,18 @@ export default function TopBar() {
       <div className="kpis">
         {mode === "world" ? (
           <>
-            <Kpi label={`Floods ${yearRange[0]}–${yearRange[1]}`} value={fmt(k.n)} color="#67e8f9" />
-            <Kpi label="Deaths" value={fmt(k.deaths)} color="#fb7185" />
-            <Kpi label="People affected" value={fmt(k.affected)} color="#fcd34d" />
-            <Kpi label="Damage" value={fmtMoney(k.damage)} color="#fde68a" />
-            <Kpi label="Unrecorded" value={fmt(k.unrecorded)} color="#d8b4fe" />
+            <Kpi label={`Floods ${yearRange[0]}–${yearRange[1]}`} value={fmt(k.n)} color="var(--t-cyan)" />
+            <Kpi label="Deaths" value={fmt(k.deaths)} color="var(--t-rose)" />
+            <Kpi label="People affected" value={fmt(k.affected)} color="var(--t-amber)" />
+            <Kpi label="Damage" value={fmtMoney(k.damage)} color="var(--t-amber)" />
+            <Kpi label="Unrecorded" value={fmt(k.unrecorded)} color="var(--t-purple)" />
           </>
         ) : (
           <>
-            <Kpi label="Water level" value={replay?.ready ? `+${replay.rise.toFixed(1)} m` : "…"} color="#67e8f9" />
-            <Kpi label="Inundated" value={replay?.ready ? `${fmt(replay.areaKm2)} km²` : "…"} color="#fb7185" />
-            <Kpi label="People exposed (model)" value={replay?.ready ? fmt(exposed) : "…"} color="#fcd34d" />
-            <Kpi label="Phase" value={replay ? phaseOf(day, replay.days) : "…"} color="#d8b4fe" />
+            <Kpi label="Water level" value={replay?.ready ? `+${replay.rise.toFixed(1)} m` : "…"} color="var(--t-cyan)" />
+            <Kpi label="Inundated" value={replay?.ready ? `${fmt(replay.areaKm2)} km²` : "…"} color="var(--t-rose)" />
+            <Kpi label="People exposed (model)" value={replay?.ready ? fmt(exposed) : "…"} color="var(--t-amber)" />
+            <Kpi label="Phase" value={replay ? phaseOf(day, replay.days) : "…"} color="var(--t-purple)" />
           </>
         )}
       </div>

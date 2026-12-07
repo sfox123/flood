@@ -92,26 +92,26 @@ function WorldTimeline() {
       <div className="chart" ref={ref} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
         {w > 0 && h > 20 && (
           <svg>
-            <rect x={x(y0)} y={T - 6} width={Math.max(2, x(y1 + 1) - x(y0))} height={B - T + 6} fill="rgba(0,229,255,0.08)" stroke="rgba(0,229,255,0.35)" />
+            <rect x={x(y0)} y={T - 6} width={Math.max(2, x(y1 + 1) - x(y0))} height={B - T + 6} fill="var(--sel-fill)" stroke="var(--sel-line)" />
             {perYear.map((b, i) => {
               const yr = YEAR_MIN + i, inR = yr >= y0 && yr <= y1;
               const hh = ((B - T) * b.n) / max, hu = ((B - T) * b.un) / max;
               return (
                 <g key={yr}>
-                  <rect x={x(yr)} y={B - hh} width={bw} height={hh} fill={inR ? "#00e5ff" : "#334155"} fillOpacity={inR ? 0.75 : 0.55} />
-                  {hu > 0 && <rect x={x(yr)} y={B - hh} width={bw} height={hu} fill={inR ? "#c084fc" : "#475569"} fillOpacity={0.9} />}
+                  <rect x={x(yr)} y={B - hh} width={bw} height={hh} fill={inR ? "var(--bar)" : "var(--bar-off)"} fillOpacity={inR ? 0.85 : 0.6} />
+                  {hu > 0 && <rect x={x(yr)} y={B - hh} width={bw} height={hu} fill={inR ? "var(--un-bar)" : "var(--un-off)"} fillOpacity={0.9} />}
                 </g>
               );
             })}
             {landmarks.map((e) => (
               <g key={e.id}>
-                <line x1={x(e.year) + bw / 2} x2={x(e.year) + bw / 2} y1={T - 4} y2={B} stroke="#ff3b5c" strokeOpacity={0.35} strokeDasharray="2 3" />
-                <circle cx={x(e.year) + bw / 2} cy={T - 4} r={2.5} fill="#ff3b5c" />
+                <line x1={x(e.year) + bw / 2} x2={x(e.year) + bw / 2} y1={T - 4} y2={B} stroke="var(--mark)" strokeOpacity={0.4} strokeDasharray="2 3" />
+                <circle cx={x(e.year) + bw / 2} cy={T - 4} r={2.5} fill="var(--mark)" />
               </g>
             ))}
             {[1900, 1925, 1950, 1975, 2000, 2025].map((yr) => <text key={yr} x={x(yr)} y={h - 3} textAnchor="middle">{yr}</text>)}
             <text x={L - 6} y={T + 6} textAnchor="end">{max}</text>
-            <text x={w - R} y={T - 1} textAnchor="end" fill="#c084fc">■ unrecorded  <tspan fill="#ff3b5c">● landmark</tspan></text>
+            <text x={w - R} y={T - 1} textAnchor="end" fill="var(--un-bar)">■ unrecorded  <tspan fill="var(--mark)">● landmark</tspan></text>
           </svg>
         )}
       </div>
@@ -181,14 +181,14 @@ function ReplayTimeline() {
         {w > 0 && h > 20 && (
           <svg>
             <defs>
-              <linearGradient id="hf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#00e5ff" stopOpacity=".35" /><stop offset="1" stopColor="#00e5ff" stopOpacity=".02" /></linearGradient>
+              <linearGradient id="hf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--accent)" stopOpacity=".35" /><stop offset="1" stopColor="var(--accent)" stopOpacity=".02" /></linearGradient>
             </defs>
             {ticks.map((v) => (
-              <g key={v}><line x1={L} x2={w - R} y1={y(v)} y2={y(v)} stroke="#1e293b" strokeDasharray="3 4" /><text x={L - 5} y={y(v) + 3} textAnchor="end">{v} m</text></g>
+              <g key={v}><line x1={L} x2={w - R} y1={y(v)} y2={y(v)} stroke="var(--grid)" strokeDasharray="3 4" /><text x={L - 5} y={y(v) + 3} textAnchor="end">{v} m</text></g>
             ))}
             {scenario > 0 && <path d={curve(1)} fill="none" stroke="#64748b" strokeDasharray="4 4" strokeWidth={1.2} />}
             <path d={`${curve(mult)}L${x(days)},${B}L${L},${B}Z`} fill="url(#hf)" />
-            <path d={curve(mult)} fill="none" stroke={scenario > 0 ? "#f59e0b" : "#00e5ff"} strokeWidth={2} />
+            <path d={curve(mult)} fill="none" stroke={scenario > 0 ? "#f59e0b" : "var(--accent)"} strokeWidth={2} />
             {cov.passes.length < 40 && cov.passes.map((d) => <polygon key={d} points={`${x(d)},${T - 10} ${x(d) + 4},${T - 5} ${x(d)},${T} ${x(d) - 4},${T - 5}`} fill={cov.color} />)}
             <text x={w / 2} y={h - 2} textAnchor="middle" fill={cov.color}>◆ {cov.label} · {replay?.hydro?.source === "glofas" ? "GloFAS discharge" : "synthetic hydrograph"}</text>
             <text x={L} y={h - 2}>Day 0</text>

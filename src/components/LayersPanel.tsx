@@ -6,6 +6,7 @@ import type { Metric } from "@/lib/types";
 import type { VizStyle } from "@/lib/cesium/hotspots";
 
 const STYLES: { id: VizStyle; label: string; note: string }[] = [
+  { id: "cells", label: "Cells", note: "Flat hexagon mosaic" },
   { id: "beams", label: "Light beams", note: "Pillars over a heat glow" },
   { id: "glow", label: "Heat glow", note: "Flat density surface" },
   { id: "dots", label: "Pulse dots", note: "Glowing markers" },
@@ -54,6 +55,18 @@ export default function LayersPanel() {
             </>
           )}
 
+          {s.mode === "world" && (
+            <div className="sec">
+              <div className="label">Map view</div>
+              <div className="seg">
+                <button aria-pressed={s.view === "flat"} onClick={() => s.set({ view: "flat" })}>Flat map</button>
+                <button aria-pressed={s.view === "globe"} onClick={() => s.set({ view: "globe" })}>Globe</button>
+              </div>
+              <p className="note">{s.view === "flat" ? "River basins (HydroBASINS) shaded by the measure below." : "Floods grouped into hexagon cells on a 3D globe."}</p>
+            </div>
+          )}
+
+          {s.mode === "event" && (<>
           <div className="sec">
             <div className="label">Satellite basemap</div>
             <div className="choice">
@@ -81,17 +94,19 @@ export default function LayersPanel() {
               </div>
             )}
           </div>
+          </>)}
 
           {s.mode === "world" && (
             <>
               <div className="sec">
                 <div className="label">Map layers</div>
-                <Toggle label="Flood hotspots" checked={s.layers.hex} onChange={(v) => s.setLayer("hex", v)} />
+                {s.view === "globe" && <Toggle label="Flood cells" checked={s.layers.hex} onChange={(v) => s.setLayer("hex", v)} />}
                 <Toggle label="Individual floods (zoomed in)" checked={s.layers.pins} onChange={(v) => s.setLayer("pins", v)} />
-                <Toggle label={<><i className="sw" style={{ background: "#c084fc" }} />Include unrecorded floods</>} checked={s.includeDetected} onChange={(v) => s.set({ includeDetected: v })} />
+                <Toggle label={<><i className="sw" style={{ background: "var(--un)" }} />Include unrecorded floods</>} checked={s.includeDetected} onChange={(v) => s.set({ includeDetected: v })} />
+                <Toggle label="Place names" checked={s.labels} onChange={(v) => s.set({ labels: v })} />
               </div>
-              <div className="sec">
-                <div className="label">Hotspot style</div>
+              {s.view === "globe" && <div className="sec">
+                <div className="label">Cell style</div>
                 <div className="grid2 styles">
                   {STYLES.map((st) => (
                     <button key={st.id} className={`opt sty ${st.id}`} aria-pressed={s.viz === st.id} onClick={() => s.set({ viz: st.id })}>
@@ -99,14 +114,13 @@ export default function LayersPanel() {
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
               <div className="sec">
-                <div className="label">Hotspot intensity</div>
+                <div className="label">Shade by</div>
                 <select value={s.metric} onChange={(e) => s.set({ metric: e.target.value as Metric })}>
                   {(Object.keys(METRICS) as Metric[]).map((m) => <option key={m} value={m}>{METRICS[m].label}</option>)}
                 </select>
-                <div className="legend" style={{ marginTop: 8, background: s.metric === "detected" ? "linear-gradient(90deg,#a855f7,#f0abfc)" : "linear-gradient(90deg,#0d5c73,#00e5ff,#f59e0b,#ff3b5c)" }} />
-                <div className="ll"><span>low</span><span>{s.metric === "count" ? "sqrt scale" : s.metric === "detected" ? "" : "log scale"}</span><span>high</span></div>
+                <p className="note">{s.metric === "count" ? "Square-root scale" : s.metric === "detected" ? "Square-root scale" : "Log scale"}; the legend is on the map.</p>
               </div>
               <div className="sec">
                 <div className="label">Cause</div>
@@ -118,7 +132,7 @@ export default function LayersPanel() {
                   ))}
                 </div>
               </div>
-              <p className="note">Drag on the timeline below to pick years. Click a hotspot for its floods, or zoom in to see individual events.</p>
+              <p className="note">Drag on the timeline below to pick years. Click a {s.view === "flat" ? "basin" : "cell"} for its floods, or zoom in to see individual events.</p>
             </>
           )}
         </div>

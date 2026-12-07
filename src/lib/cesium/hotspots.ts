@@ -3,14 +3,15 @@
 //   glow   – heat glow on its own: a flat, clean density surface
 //   dots   – soft glowing markers, the biggest hotspots pulse
 //   hex    – the original extruded hexagon columns
+//   cells  – flat hexagon cells on the dark globe (default)
 import type { Viewer, Primitive, BillboardCollection, Billboard, ImageryLayer, GroundPolylinePrimitive } from "cesium";
 import { latLngToCell } from "h3-js";
 import type { CesiumNS } from "./loader";
 import type { FloodEvent, Metric } from "../types";
-import { HEX_MAX_HEIGHT, metricValue, ramp, type HexCell } from "./hex";
+import { CELL_RAMP, HEX_MAX_HEIGHT, metricValue, ramp, rampOf, type HexCell } from "./hex";
 import { createHeatProvider, type HeatPoint } from "./heat";
 
-export type VizStyle = "beams" | "glow" | "dots" | "hex";
+export type VizStyle = "cells" | "beams" | "glow" | "dots" | "hex";
 
 type RGB = [number, number, number];
 const PULSE_COUNT = 6;
@@ -22,7 +23,7 @@ export class HotspotLayer {
   private C: CesiumNS;
   private viewer: Viewer;
   private onImagery: () => void;
-  private style: VizStyle = "beams";
+  private style: VizStyle = "cells";
   private visible = true;
 
   private events: FloodEvent[] = [];
@@ -108,7 +109,7 @@ export class HotspotLayer {
   // ---------------------------------------------------------------- rendering
   private render() {
     const s = this.style;
-    this.swapPrim(s === "hex" ? this.buildColumns() : s === "beams" ? this.buildBeams() : null);
+    this.swapPrim(s === "hex" ? this.buildColumns() : s === "beams" ? this.buildBeams() : s === "cells" ? this.buildCells() : null);
     this.buildDots(s === "dots");
     this.buildOutline(s !== "hex");
     if (s === "beams" || s === "glow") {
@@ -127,6 +128,7 @@ export class HotspotLayer {
   }
 
   private colour(norm: number): RGB {
+    if (this.style === "cells") return rampOf(CELL_RAMP, norm);
     return this.metric === "detected" ? [0.66 + 0.3 * norm, 0.33 + 0.2 * norm, 0.97] : ramp(norm);
   }
 
@@ -164,6 +166,30 @@ export class HotspotLayer {
     return new C.Primitive({
       geometryInstances: instances,
       appearance: new C.PerInstanceColorAppearance({ translucent: true, closed: true }),
+      asynchronous: true,
+    });
+  }
+
+  /** Flat hexagons lying on the globe, a mosaic coloured low (slate) to high (red). */
+  private buildCells(): Primitive | null {
+    const C = this.C;
+    if (!this.cells.length) return null;
+    const instances = this.cells.map((c) => {
+      const [r, g, b] = this.colour(c.norm);
+      const sel = c.cell === this.selected;
+      return new C.GeometryInstance({
+        id: "hex:" + c.cell,
+        geometry: new C.PolygonGeometry({
+          polygonHierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(c.boundary.flat())),
+          height: 2500,
+          vertexFormat: C.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
+        }),
+        attributes: { color: C.ColorGeometryInstanceAttribute.fromColor(sel ? new C.Color(1, 1, 1, 0.95) : new C.Color(r, g, b, 0.9)) },
+      });
+    });
+    return new C.Primitive({
+      geometryInstances: instances,
+      appearance: new C.PerInstanceColorAppearance({ flat: true, translucent: true }),
       asynchronous: true,
     });
   }

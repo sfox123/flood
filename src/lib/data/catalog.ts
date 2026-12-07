@@ -375,7 +375,7 @@ export const CATALOG: DatasetSpec[] = [
       "Run python scripts/build_derived.py → data/derived/gfm_events.json and one footprint per flood in data/derived/gfm_footprints/.",
     ],
     found:
-      "Fetching since 4 Dec 2026: scripts/fetch_gfm.py is building the maximum Sentinel-1 extent of each of DFO's 1,289 floods since 2015 inside DFO's outline (about 100 m cells; 350 m for the largest areas). The first finished floods are served from /api/footprint?id=<DFO number>&source=gfm and merged with their DFO records, which then take GFM's measured flooded area.",
+      "Fetched 4–7 Dec 2026: the maximum Sentinel-1 extent of each of DFO's 1,289 floods since 2015, inside DFO's outline (about 100 m cells; 350 m for the largest areas). 1,078 have a footprint; 148 had radar passes that saw no flood water and 63 had no pass in the window. Footprints are served from /api/footprint?id=<DFO number>&source=gfm and merged with their DFO records, which then take GFM's measured flooded area.",
     caveats: [
       "The 3D replay clips its water to the footprint and, without a GloFAS river level, sets the peak so the water fills it.",
       "Only DFO's floods are fetched (DFO's list ends in 2023), searched inside DFO's affected-area outline; floods since 2024 need another source for their area and dates.",

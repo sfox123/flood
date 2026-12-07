@@ -1,8 +1,9 @@
 "use client";
 import { useMemo } from "react";
-import { filterEvents, useStore } from "@/lib/store";
+import { countryList, filterEvents, useStore } from "@/lib/store";
 import { fmt, fmtMoney } from "@/lib/format";
 import { IwmiMark } from "./Logo";
+import CountryPicker from "./CountryPicker";
 import { SCENARIOS } from "@/lib/constants";
 import { phaseOf } from "@/lib/replay";
 
@@ -11,6 +12,7 @@ export default function TopBar() {
   const yearRange = useStore((s) => s.yearRange);
   const causes = useStore((s) => s.causes);
   const includeDetected = useStore((s) => s.includeDetected);
+  const country = useStore((s) => s.country);
   const mode = useStore((s) => s.mode);
   const selectedId = useStore((s) => s.selectedId);
   const replay = useStore((s) => s.replay);
@@ -21,7 +23,8 @@ export default function TopBar() {
   const openReplay = useStore((s) => s.openReplay);
   const closeReplay = useStore((s) => s.closeReplay);
 
-  const filtered = useMemo(() => filterEvents(events, yearRange, causes, includeDetected), [events, yearRange, causes, includeDetected]);
+  const filtered = useMemo(() => filterEvents(events, yearRange, causes, includeDetected, country), [events, yearRange, causes, includeDetected, country]);
+  const countries = useMemo(() => countryList(events), [events]);
   const k = useMemo(() => ({
     n: filtered.length,
     deaths: filtered.reduce((a, e) => a + (e.deaths ?? 0), 0),
@@ -49,11 +52,12 @@ export default function TopBar() {
         <button aria-pressed={mode === "world"} onClick={() => (mode === "event" ? closeReplay() : set({ selectedHex: null }))}>World archive</button>
         <button aria-pressed={mode === "event"} disabled={!ev && mode !== "event"} title={ev ? "" : "Pick a flood on the map first"} onClick={() => ev && mode !== "event" && openReplay(ev.id)}>3D replay</button>
       </div>
+      {mode === "world" && <CountryPicker />}
       {usingSample && <span className="sample-flag" title="No real data source is configured yet. See the Sources tab.">SAMPLE DATA</span>}
       <div className="kpis">
         {mode === "world" ? (
           <>
-            <Kpi label={`Floods ${yearRange[0]}–${yearRange[1]}`} value={fmt(k.n)} color="var(--t-cyan)" />
+            <Kpi label={`${country ? (countries.find((c) => c.key === country)?.name ?? country) + " floods" : "Floods"} ${yearRange[0]}–${yearRange[1]}`} value={fmt(k.n)} color="var(--t-cyan)" />
             <Kpi label="Deaths" value={fmt(k.deaths)} color="var(--t-rose)" />
             <Kpi label="People affected" value={fmt(k.affected)} color="var(--t-amber)" />
             <Kpi label="Damage" value={fmtMoney(k.damage)} color="var(--t-amber)" />

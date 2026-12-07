@@ -16,19 +16,27 @@ export interface Basin {
 }
 export interface BasinAgg { idx: number; ids: string[]; value: number; norm: number }
 
-let loading: Promise<Basin[]> | null = null;
+/** Lines drawn over the basins: the land's outline, the edges between basins, major rivers. */
+export interface BasinLines { coast: Ring[]; borders: Ring[]; rivers: Ring[] }
+export interface BasinData { basins: Basin[]; lines: BasinLines }
 
-export function loadBasins(): Promise<Basin[]> {
-  loading ??= fetch("/api/basins")
+let loading: Promise<BasinData> | null = null;
+
+export const loadBasins = (): Promise<Basin[]> => loadBasinData().then((d) => d.basins);
+
+export function loadBasinData(): Promise<BasinData> {
+  loading ??= fetch("/api/basins?v=2") // bump when basins.json changes shape
     .then((r) => (r.ok ? r.json() : { features: [] }))
-    .then((fc: { features: { geometry: { type: string; coordinates: unknown }; properties: { id: number; km2: number; countries: string[] } }[] }) =>
-      fc.features.map((f, idx) => {
+    .then((fc: { features: { geometry: { type: string; coordinates: unknown }; properties: { id: number; km2: number; countries: string[] } }[]; coast?: Ring[]; borders?: Ring[]; rivers?: Ring[] }) => ({
+      lines: { coast: fc.coast ?? [], borders: fc.borders ?? [], rivers: fc.rivers ?? [] },
+      basins: fc.features.map((f, idx) => {
         const polys = (f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates) as Ring[][];
         let w = 180, s = 90, e = -180, n = -90;
         for (const p of polys) for (const [x, y] of p[0]) { if (x < w) w = x; if (x > e) e = x; if (y < s) s = y; if (y > n) n = y; }
         return { idx, id: f.properties.id, km2: f.properties.km2, countries: f.properties.countries, polys, bbox: [w, s, e, n] as Basin["bbox"] };
-      }))
-    .catch(() => { loading = null; return []; });
+      }),
+    }))
+    .catch(() => { loading = null; return { basins: [], lines: { coast: [], borders: [], rivers: [] } }; });
   return loading;
 }
 

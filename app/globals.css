@@ -387,3 +387,22 @@ select, .input { width: 100%; background: rgba(2, 6, 14, 0.8); border: 1px solid
 .app.light .styles .sty i { border-color: var(--border); }
 .app.light #globe .cesium-credit-textContainer, .app.light #globe .cesium-credit-expand-link { color: #5b6b78; }
 .app.light #globe .cesium-credit-logoContainer img { filter: invert(0.6); }
+
+/* ---------- country picker (top bar): search box with a short scrollable list */
+.country-pick { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; height: 34px; width: 230px; border-radius: 9px; border: 1px solid var(--border); background: rgba(2, 6, 14, 0.5); color: var(--mute); position: relative; }
+.country-pick:focus-within, .country-pick.open { border-color: var(--accent); }
+.country-pick input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 6px 2px; font: 600 12.5px Inter, sans-serif; color: var(--ink); outline: none; }
+.country-pick input::placeholder { color: var(--mute); font-weight: 500; }
+.country-pick .clear { border: 0; background: none; color: var(--mute); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 6px; }
+.country-pick .drop { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30; background: var(--glass-strong); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.country-pick .drop .all { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: none; padding: 8px 12px; font: 600 12px Inter, sans-serif; color: var(--accent); cursor: pointer; }
+.country-pick ul { list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow-y: auto; scrollbar-width: thin; }
+.country-pick li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12.5px; color: var(--ink); cursor: pointer; }
+.country-pick li small { font: 11px "JetBrains Mono", monospace; color: var(--dim); }
+.country-pick li[aria-selected="true"] { background: rgba(0, 229, 255, 0.12); }
+.country-pick li.cur { font-weight: 700; }
+.country-pick li.none { color: var(--mute); cursor: default; }
+.app.light .country-pick { background: #fff; }
+.app.light .country-pick .drop { box-shadow: 0 10px 28px rgba(31, 52, 72, 0.16); }
+.app.light .country-pick li[aria-selected="true"] { background: #e6f0f2; }
+@media (max-width: 860px) { .country-pick { width: 100%; order: 3; } }

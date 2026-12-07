@@ -136,7 +136,7 @@ export function mergeEvents(all: FloodEvent[]): FloodEvent[] {
       areaKm2: firstNum(extent, "areaKm2") as number | null,
       magnitude: firstNum(extent, "magnitude") as number | null,
       durationDays: Math.max(...g.map((x) => x.durationDays)),
-      sources: g.flatMap((x) => x.sources).filter((s) => { const k = refKey(s); if (seen.has(k)) return false; seen.add(k); return true; }),
+      sources: g.flatMap((x) => x.sources.map((s) => ({ ...s, year: s.year ?? x.year }))).filter((s) => { const k = refKey(s); if (seen.has(k)) return false; seen.add(k); return true; }),
       detectedOnly: unrecorded(g),
     };
   });

@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { loadCesium } from "@/lib/cesium/loader";
 import { GlobeController } from "@/lib/cesium/controller";
 import { CURATED, autoScene, type SceneConfig } from "@/lib/cesium/scenes";
-import { filterEvents, useStore } from "@/lib/store";
+import { countryKey, filterEvents, useStore } from "@/lib/store";
 import { SCENARIOS } from "@/lib/constants";
 import { addDays, riseAt, type Hydro } from "@/lib/replay";
 import { fetchFootprint, footprintId, sceneRect, type Footprint } from "@/lib/footprint";
@@ -66,10 +66,18 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
     const unsub = useStore.subscribe((s, p) => {
       const c = ctl.current;
       if (!c) return;
-      if (s.events !== p.events || s.yearRange !== p.yearRange || s.causes !== p.causes || s.metric !== p.metric || s.includeDetected !== p.includeDetected || s.selectedHex?.cell !== p.selectedHex?.cell)
-        c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), s.metric, s.selectedHex?.cell ?? null);
+      if (s.events !== p.events || s.yearRange !== p.yearRange || s.causes !== p.causes || s.metric !== p.metric || s.includeDetected !== p.includeDetected || s.country !== p.country || s.selectedHex?.cell !== p.selectedHex?.cell)
+        c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected, s.country), s.metric, s.selectedHex?.cell ?? null);
       if (s.viz !== p.viz) c.setVizStyle(s.viz);
-      if (s.view !== p.view) { safeSetLocal("iwmiView", s.view); void c.setMapView(s.view); }
+      if (s.view !== p.view) {
+        safeSetLocal("iwmiView", s.view);
+        if (s.selectedHex) useStore.setState({ selectedHex: null }); // basins and cells don't carry over
+        void c.setMapView(s.view);
+      }
+      if (s.country !== p.country && s.mode === "world") {
+        const box = s.country ? countryBox(s.events.filter((e) => countryKey(e) === s.country)) : null;
+        if (box) c.flyToBox(box); else c.flyHome(1.4);
+      }
       if (s.recenterSeq !== p.recenterSeq) c.recenter();
       if (s.layers.hex !== p.layers.hex || s.layers.pins !== p.layers.pins) c.setLayerVisibility({ hex: s.layers.hex, pins: s.layers.pins });
       if (s.basemap !== p.basemap || (s.basemap === "gibs" && s.selectedId !== p.selectedId)) c.setBasemap(s.basemap, eventDate(s.selectedId));
@@ -129,11 +137,20 @@ function safeArea() {
   };
 }
 
+/** A country's extent from its floods' positions (5th-95th percentile, so an overseas territory doesn't stretch it). */
+function countryBox(evs: { lon: number; lat: number }[]) {
+  if (!evs.length) return null;
+  const q = (a: number[], t: number) => a[Math.min(a.length - 1, Math.max(0, Math.round((a.length - 1) * t)))];
+  const xs = evs.map((e) => e.lon).sort((a, b) => a - b), ys = evs.map((e) => e.lat).sort((a, b) => a - b);
+  const lo = evs.length > 20 ? 0.05 : 0, hi = 1 - lo;
+  return { w: q(xs, lo), e: q(xs, hi), s: q(ys, lo), n: q(ys, hi) };
+}
+
 function syncAll(c: GlobeController) {
   const s = useStore.getState();
   c.setVizStyle(s.viz);
   void c.setMapView(s.view, false);
-  c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), s.metric, s.selectedHex?.cell ?? null);
+  c.setData(filterEvents(s.events, s.yearRange, s.causes, s.includeDetected, s.country), s.metric, s.selectedHex?.cell ?? null);
   c.setLayerVisibility({ hex: s.layers.hex, pins: s.layers.pins });
   c.setExaggeration(s.exag);
   if (s.basemap !== "esri") c.setBasemap(s.basemap, eventDate(s.selectedId));

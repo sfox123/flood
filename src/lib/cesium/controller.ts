@@ -10,7 +10,7 @@ import { basemapProvider, gibsDate, gibsProvider, labelsProvider } from "./image
 import { makeFreeTerrain } from "./terrain";
 import { aggregateHex, cellResForHeight, resForHeight, type HexCell } from "./hex";
 import { BasinLayer, type MapView } from "./basinLayer";
-import { aggregateBasins, assignBasins, basinName, loadBasins, type BasinAgg } from "../basins";
+import { aggregateBasins, assignBasins, basinName, loadBasinData, type BasinAgg } from "../basins";
 import { HotspotLayer, type VizStyle } from "./hotspots";
 import { FloodReplay } from "./floodReplay";
 import type { Footprint } from "../footprint";
@@ -93,6 +93,10 @@ export class GlobeController {
       selectionIndicator: false, requestRenderMode: false,
     });
     const v = this.viewer, scene = v.scene;
+    // crisp edges: draw at the screen's real pixel density and anti-alias
+    v.useBrowserRecommendedResolution = false;
+    if (scene.msaaSupported) scene.msaaSamples = 4;
+    else scene.postProcessStages.fxaa.enabled = true;
     scene.globe.depthTestAgainstTerrain = true;
     scene.globe.showGroundAtmosphere = true;
     scene.globe.enableLighting = false;
@@ -108,9 +112,9 @@ export class GlobeController {
 
     this.basins = new BasinLayer(C, v);
     this.spots = new HotspotLayer(C, v, () => { if (this.labels) v.imageryLayers.raiseToTop(this.labels); });
-    void loadBasins().then((b) => {
+    void loadBasinData().then(({ basins: b, lines }) => {
       if (this.viewer.isDestroyed() || !b.length) return;
-      this.basins.setBasins(b);
+      this.basins.setBasins(b, lines);
       this.basins.setView(this.mapView);
       this.refreshBasins();
     });
@@ -653,6 +657,22 @@ export class GlobeController {
   recenter() {
     if (!this.worldMode && this.replay) this.replay.flyTo(1.6);
     else this.flyHome(1.4);
+  }
+
+  /** Country picker: frame a lon/lat box in the clear map area. */
+  flyToBox(b: { w: number; s: number; e: number; n: number }) {
+    const cx = (b.w + b.e) / 2, cy = (b.s + b.n) / 2;
+    if (this.is2D) {
+      const { W, H, a } = this.viewGeometry();
+      const cw = Math.max(200, W - a.left - a.right), ch = Math.max(150, H - a.top - a.bottom);
+      const s = Math.max(Math.max(4, b.e - b.w) / cw, Math.max(3, b.n - b.s) / ch) * 1.5; // degrees per pixel, with a margin
+      return this.fly({ destination: this.view2D(cx, cy, Math.min(360, s * W)), duration: 1.4 });
+    }
+    if (this.viewer.scene.mode !== this.C.SceneMode.SCENE3D) return;
+    const spanKm = Math.max((b.e - b.w) * 111 * Math.cos((cy * Math.PI) / 180), (b.n - b.s) * 111, 400);
+    const pos = this.C.Cartesian3.fromDegrees(cx, cy, Math.min(1.2e7, spanKm * 1000 * 2.2));
+    const o = this.centredOrientation(pos);
+    this.fly({ destination: pos, orientation: this.toHpr(pos, o.direction, o.up), duration: 1.6 });
   }
 
   /** Selecting a flood: fly in so it sits in the middle of the clear map area. */

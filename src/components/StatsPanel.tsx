@@ -1,6 +1,6 @@
 "use client";
 import { useMemo } from "react";
-import { filterEvents, useStore } from "@/lib/store";
+import { countryList, filterEvents, useStore } from "@/lib/store";
 import { CAUSES, CAUSE_IDS, MONTHS, SCENARIOS } from "@/lib/constants";
 import { fmt, fmtMoney } from "@/lib/format";
 import { satelliteCoverage } from "@/lib/replay";
@@ -40,7 +40,7 @@ function Dossier() {
   const s = useStore();
   const byId = useMemo(() => new Map(s.events.map((e) => [e.id, e])), [s.events]);
   const ev = s.selectedId ? byId.get(s.selectedId) : undefined;
-  const filtered = useMemo(() => filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), [s.events, s.yearRange, s.causes, s.includeDetected]);
+  const filtered = useMemo(() => filterEvents(s.events, s.yearRange, s.causes, s.includeDetected, s.country), [s.events, s.yearRange, s.causes, s.includeDetected, s.country]);
 
   const hexList = s.selectedHex ? s.selectedHex.ids.map((i) => byId.get(i)!).filter(Boolean).sort((a, b) => (b.deaths ?? 0) - (a.deaths ?? 0) || b.year - a.year) : null;
   const top = useMemo(() => [...filtered].sort((a, b) => (b.deaths ?? 0) - (a.deaths ?? 0)).slice(0, 8), [filtered]);
@@ -57,9 +57,10 @@ function Dossier() {
           {hexList.length > 40 && <p className="note">Showing the 40 deadliest of {hexList.length}.</p>}
         </div>
       )}
+      {s.mode === "world" && !ev && !hexList && s.country && <CountryCard evs={filtered} />}
       {s.mode === "world" && !hexList && (
         <div className="card">
-          <div className="label">Deadliest in view</div>
+          <div className="label">{s.country ? "Deadliest floods" : "Deadliest in view"}</div>
           <EventList list={top} current={s.selectedId} onPick={(id) => s.selectEvent(id)} />
         </div>
       )}
@@ -208,10 +209,61 @@ function Lineage({ name, kind, text }: { name: string; kind: "real" | "model" | 
   );
 }
 
+/** Country picked in the top bar: its flood record under the current filters. */
+function CountryCard({ evs }: { evs: FloodEvent[] }) {
+  const s = useStore();
+  const name = useMemo(() => countryList(s.events).find((c) => c.key === s.country)?.name ?? s.country, [s.events, s.country]);
+  const st = useMemo(() => {
+    const sum = (f: (e: FloodEvent) => number | null | undefined) => evs.reduce((a, e) => a + (f(e) ?? 0), 0);
+    const years = evs.map((e) => e.year);
+    const byYear = new Map<number, number>();
+    evs.forEach((e) => byYear.set(e.year, (byYear.get(e.year) ?? 0) + (e.deaths ?? 0)));
+    const worst = [...byYear.entries()].sort((a, b) => b[1] - a[1])[0];
+    const cause = CAUSE_IDS.map((c) => ({ c, n: evs.filter((e) => e.cause === c).length })).sort((a, b) => b.n - a.n)[0];
+    const decades = new Map<number, number>();
+    evs.forEach((e) => { const d = Math.floor(e.year / 10) * 10; decades.set(d, (decades.get(d) ?? 0) + 1); });
+    const recent = evs.filter((e) => e.year >= 2000).length;
+    return {
+      n: evs.length, deaths: sum((e) => e.deaths), affected: sum((e) => e.affected), damage: sum((e) => e.damageUsdM),
+      unrecorded: evs.filter((e) => e.detectedOnly).length, first: years.length ? Math.min(...years) : null, last: years.length ? Math.max(...years) : null,
+      worst, cause, recent, decades: [...decades.entries()].sort((a, b) => a[0] - b[0]),
+    };
+  }, [evs]);
+  if (!st.n) return <div className="card"><div className="eyebrow">Country</div><h3>{name}</h3><p className="note">No floods match the current filters.</p></div>;
+  const maxD = Math.max(1, ...st.decades.map((d) => d[1]));
+  return (
+    <div className="card">
+      <div className="label" style={{ marginBottom: 2 }}><span className="eyebrow">Country profile</span><button className="btn ghost" style={{ padding: "2px 8px" }} onClick={() => s.set({ country: null })}>Clear</button></div>
+      <h3>{name}</h3>
+      <div className="m">{st.first === st.last ? st.first : `${st.first}–${st.last}`} · {st.n.toLocaleString("en")} floods{st.unrecorded ? ` · ${st.unrecorded} not in impact databases` : ""}</div>
+      <div className="stats3">
+        <div className="stat"><span>Deaths</span><b style={{ color: "var(--t-rose)" }}>{fmt(st.deaths)}</b></div>
+        <div className="stat"><span>Affected</span><b>{fmt(st.affected)}</b></div>
+        <div className="stat"><span>Damage</span><b style={{ color: "var(--t-amber)" }}>{fmtMoney(st.damage)}</b></div>
+        <div className="stat"><span>Since 2000</span><b>{st.recent.toLocaleString("en")}</b></div>
+        <div className="stat"><span>Main cause</span><b style={{ fontSize: 12 }}>{st.cause && st.cause.n ? CAUSES[st.cause.c].name : "n/a"}</b></div>
+        <div className="stat"><span>Deadliest year</span><b>{st.worst && st.worst[1] > 0 ? st.worst[0] : "n/a"}</b></div>
+      </div>
+      <svg viewBox="0 0 300 64" style={{ width: "100%", height: 64, marginTop: 8 }} aria-label="Floods per decade">
+        {st.decades.map(([d, n], i) => {
+          const bw = 300 / st.decades.length, h = (n / maxD) * 44;
+          return (
+            <g key={d}>
+              <rect x={i * bw + 1.5} y={48 - h} width={Math.max(2, bw - 3)} height={h} rx={2} fill="var(--bar)" fillOpacity={0.4 + 0.5 * (n / maxD)}><title>{`${d}s: ${n} floods`}</title></rect>
+              {(st.decades.length <= 8 || i % 2 === 0) && <text x={i * bw + bw / 2} y={60} textAnchor="middle" fill="var(--mute)" fontSize="8" fontFamily="JetBrains Mono">{String(d).slice(2)}s</text>}
+            </g>
+          );
+        })}
+      </svg>
+      <p className="note" style={{ marginTop: 2 }}>Floods per decade. The map, timeline and Analytics tab now show {name} only.</p>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- analytics
 function Analytics() {
   const s = useStore();
-  const evs = useMemo(() => filterEvents(s.events, s.yearRange, s.causes, s.includeDetected), [s.events, s.yearRange, s.causes, s.includeDetected]);
+  const evs = useMemo(() => filterEvents(s.events, s.yearRange, s.causes, s.includeDetected, s.country), [s.events, s.yearRange, s.causes, s.includeDetected, s.country]);
   const decades = useMemo(() => {
     const out: { d: number; n: number; deaths: number }[] = [];
     for (let d = Math.floor(s.yearRange[0] / 10) * 10; d <= s.yearRange[1]; d += 10) {

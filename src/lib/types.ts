@@ -26,6 +26,8 @@ export interface SourceRef {
   source: SourceId;
   recordId?: string;
   url?: string;
+  /** Year of this source's own record (merged events take one year for the group). */
+  year?: number;
 }
 
 /**

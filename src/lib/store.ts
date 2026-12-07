@@ -35,6 +35,8 @@ interface State {
   causes: CauseId[];
   metric: Metric;
   includeDetected: boolean;
+  /** Country picked in the top bar (ISO3, or the name when a record has none); null = the world. */
+  country: string | null;
 
   basemap: BasemapId;
   labels: boolean;
@@ -85,6 +87,7 @@ export const useStore = create<State>((set, get) => ({
   causes: [...CAUSE_IDS],
   metric: "count",
   includeDetected: true,
+  country: null,
 
   basemap: "esri",
   labels: false,
@@ -127,8 +130,27 @@ export const useStore = create<State>((set, get) => ({
   },
 }));
 
+/** The key the country picker uses for an event. */
+export const countryKey = (e: FloodEvent) => e.iso3 || e.country;
+
 /** Events that pass the current filters. */
-export function filterEvents(events: FloodEvent[], yearRange: [number, number], causes: CauseId[], includeDetected: boolean) {
+export function filterEvents(events: FloodEvent[], yearRange: [number, number], causes: CauseId[], includeDetected: boolean, country: string | null = null) {
   const cs = new Set(causes);
-  return events.filter((e) => e.year >= yearRange[0] && e.year <= yearRange[1] && cs.has(e.cause) && (includeDetected || !e.detectedOnly));
+  return events.filter((e) => e.year >= yearRange[0] && e.year <= yearRange[1] && cs.has(e.cause) && (includeDetected || !e.detectedOnly) && (!country || countryKey(e) === country));
+}
+
+/** Countries with at least one flood: key, display name (the most common spelling), count. */
+export function countryList(events: FloodEvent[]) {
+  const m = new Map<string, { names: Map<string, number>; n: number }>();
+  for (const e of events) {
+    const k = countryKey(e);
+    if (!k) continue;
+    let c = m.get(k);
+    if (!c) m.set(k, (c = { names: new Map(), n: 0 }));
+    c.n++;
+    c.names.set(e.country, (c.names.get(e.country) ?? 0) + 1);
+  }
+  return [...m.entries()]
+    .map(([key, c]) => ({ key, name: [...c.names.entries()].sort((a, b) => b[1] - a[1])[0][0] || key, n: c.n }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }

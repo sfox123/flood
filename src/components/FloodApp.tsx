@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useStore } from "@/lib/store";
 import type { EventsResponse } from "@/lib/types";
@@ -18,7 +18,17 @@ export default function FloodApp() {
   const toast = useStore((s) => s.toast);
   const panels = useStore((s) => s.panels);
   const view = useStore((s) => s.view);
-  const [hover, setHover] = useState<{ x: number; y: number; html: string } | null>(null);
+  // the map tooltip is updated straight in the DOM: as React state it re-rendered every panel on each mouse move
+  const tip = useRef<HTMLDivElement>(null);
+  const setHover = useCallback((h: { x: number; y: number; html: string } | null) => {
+    const el = tip.current;
+    if (!el) return;
+    if (!h) { el.style.display = "none"; return; }
+    el.style.left = `${h.x + 14}px`;
+    el.style.top = `${h.y + 14}px`;
+    if (el.dataset.html !== h.html) { el.innerHTML = h.html; el.dataset.html = h.html; } // built with escaped text by the controller
+    el.style.display = "block";
+  }, []);
 
   useEffect(() => {
     fetch("/api/events")
@@ -49,7 +59,7 @@ export default function FloodApp() {
       </button>
       <MapLegend />
       <Swipe />
-      {hover && <div className="tooltip" style={{ left: hover.x + 14, top: hover.y + 14 }} dangerouslySetInnerHTML={{ __html: hover.html }} />}
+      <div ref={tip} className="tooltip" style={{ display: "none" }} />
       {toast && <div className="toast" role="status">{toast}</div>}
       {loadError && <div className="toast" role="alert" style={{ borderColor: "rgba(255,59,92,.6)", color: "var(--t-pink)" }}>{loadError}</div>}
       {loading && (

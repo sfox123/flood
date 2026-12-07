@@ -1,6 +1,7 @@
 "use client";
 import { useMemo } from "react";
 import { countryList, filterEvents, useStore } from "@/lib/store";
+import { useShallow } from "zustand/react/shallow";
 import { CAUSES, CAUSE_IDS, MONTHS, SCENARIOS } from "@/lib/constants";
 import { fmt, fmtMoney } from "@/lib/format";
 import { satelliteCoverage } from "@/lib/replay";
@@ -38,7 +39,7 @@ export default function StatsPanel() {
 
 // ---------------------------------------------------------------- dossier
 function Dossier() {
-  const s = useStore();
+  const s = useStore(useShallow((s) => ({ causes: s.causes, country: s.country, events: s.events, includeDetected: s.includeDetected, mode: s.mode, openReplay: s.openReplay, selectEvent: s.selectEvent, selectedHex: s.selectedHex, selectedId: s.selectedId, set: s.set, yearRange: s.yearRange })));
   const byId = useMemo(() => new Map(s.events.map((e) => [e.id, e])), [s.events]);
   const ev = s.selectedId ? byId.get(s.selectedId) : undefined;
   const filtered = useMemo(() => filterEvents(s.events, s.yearRange, s.causes, s.includeDetected, s.country), [s.events, s.yearRange, s.causes, s.includeDetected, s.country]);
@@ -213,7 +214,7 @@ function Lineage({ name, kind, text }: { name: string; kind: "real" | "model" | 
 
 /** Country picked in the top bar: its flood record under the current filters. */
 function CountryCard({ evs }: { evs: FloodEvent[] }) {
-  const s = useStore();
+  const s = useStore(useShallow((s) => ({ causes: s.causes, country: s.country, events: s.events, includeDetected: s.includeDetected, set: s.set, yearRange: s.yearRange })));
   const name = useMemo(() => countryList(s.events).find((c) => c.key === s.country)?.name ?? s.country, [s.events, s.country]);
   const st = useMemo(() => {
     const sum = (f: (e: FloodEvent) => number | null | undefined) => evs.reduce((a, e) => a + (f(e) ?? 0), 0);
@@ -264,7 +265,7 @@ function CountryCard({ evs }: { evs: FloodEvent[] }) {
 
 // ---------------------------------------------------------------- analytics
 function Analytics() {
-  const s = useStore();
+  const s = useStore(useShallow((s) => ({ causes: s.causes, country: s.country, events: s.events, includeDetected: s.includeDetected, set: s.set, yearRange: s.yearRange })));
   const evs = useMemo(() => filterEvents(s.events, s.yearRange, s.causes, s.includeDetected, s.country), [s.events, s.yearRange, s.causes, s.includeDetected, s.country]);
   const decades = useMemo(() => {
     const out: { d: number; n: number; deaths: number }[] = [];

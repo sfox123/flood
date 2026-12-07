@@ -77,6 +77,9 @@ export class HotspotLayer {
     this.render();
   }
 
+  /** Are pulse rings on screen (the map then keeps drawing, at a low rate)? */
+  get animating() { return this.dots.show && this.dots.length > 0 && this.pulses.length > 0; }
+
   /** Per-frame work: pulse rings and hiding markers on the far side of the globe. */
   tick(t: number) {
     if (!this.dots.show || !this.dots.length) return;

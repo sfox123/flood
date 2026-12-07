@@ -73,6 +73,15 @@ function gridIndex(basins: Basin[]) {
   return g;
 }
 
+/** The basin containing (lon, lat), or -1: a CPU lookup, so hovering needs no GPU pick. */
+export function basinAt(lon: number, lat: number, basins: Basin[]): number {
+  if (hoverFor !== basins) { hoverGrid = gridIndex(basins); hoverFor = basins; }
+  const x = ((((lon + 180) % 360) + 360) % 360) - 180; // the flat map scrolls past ±180°
+  for (const i of hoverGrid.get((Math.floor(x) + 180) * 200 + (Math.floor(lat) + 90)) ?? []) if (inBasin(x, lat, basins[i])) return i;
+  return -1;
+}
+let hoverGrid = new Map<number, number[]>(), hoverFor: Basin[] | null = null;
+
 const assigned = new Map<string, number>(); // event id -> basin index (-1 = none), kept across filter changes
 let assignedFor: Basin[] | null = null;
 

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useStore } from "@/lib/store";
+import { useShallow } from "zustand/react/shallow";
 import { BASEMAPS, CAUSES, CAUSE_IDS, METRICS, SCENARIOS, type BasemapId } from "@/lib/constants";
 import type { Metric } from "@/lib/types";
 import type { VizStyle } from "@/lib/cesium/hotspots";
@@ -14,7 +15,7 @@ const STYLES: { id: VizStyle; label: string; note: string }[] = [
 ];
 
 export default function LayersPanel() {
-  const s = useStore();
+  const s = useStore(useShallow((s) => ({ basemap: s.basemap, causes: s.causes, compare: s.compare, events: s.events, exag: s.exag, includeDetected: s.includeDetected, ionToken: s.ionToken, labels: s.labels, layers: s.layers, metric: s.metric, mode: s.mode, panels: s.panels, replay: s.replay, scenario: s.scenario, selectedId: s.selectedId, set: s.set, setLayer: s.setLayer, toggleCause: s.toggleCause, togglePanel: s.togglePanel, view: s.view, viz: s.viz })));
   const [tok, setTok] = useState("");
   const open = s.panels.left;
   const ev = s.events.find((e) => e.id === s.selectedId);

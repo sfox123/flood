@@ -15,7 +15,7 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
 
   // ---- create the viewer once
   useEffect(() => {
-    let disposed = false;
+    let disposed = false, unsub = () => {};
     const st = useStore.getState;
     loadCesium()
       .then((C) => {
@@ -35,6 +35,8 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
         ctl.current = c;
         Object.assign(window, { iwmi: c, iwmiStore: useStore }); // handy for debugging in the console
         syncAll(c);
+        // the map draws on demand: any state change (filters, selection, view…) wakes it for a moment
+        unsub = useStore.subscribe(() => c.wake());
 
         // animation loop: water surface + replay clock
         let last = performance.now(), lastUi = 0;
@@ -55,6 +57,7 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
       .catch((e: Error) => useStore.getState().set({ loadError: e.message }));
     return () => {
       disposed = true;
+      unsub();
       ctl.current?.destroy();
       ctl.current = null;
     };

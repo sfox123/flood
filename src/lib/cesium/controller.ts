@@ -10,7 +10,7 @@ import { basemapProvider, gibsDate, gibsProvider, labelsProvider } from "./image
 import { makeFreeTerrain } from "./terrain";
 import { aggregateHex, cellResForHeight, resForHeight, type HexCell } from "./hex";
 import { BasinLayer, type MapView } from "./basinLayer";
-import { aggregateBasins, assignBasins, basinName, loadBasinData, type BasinAgg } from "../basins";
+import { aggregateBasins, assignBasins, basinAt, basinName, loadBasinData, type BasinAgg } from "../basins";
 import { HotspotLayer, type VizStyle } from "./hotspots";
 import { FloodReplay } from "./floodReplay";
 import type { Footprint } from "../footprint";
@@ -90,13 +90,18 @@ export class GlobeController {
       mapMode2D: C.MapMode2D.INFINITE_SCROLL,
       animation: false, timeline: false, geocoder: false, homeButton: false, sceneModePicker: false,
       baseLayerPicker: false, navigationHelpButton: false, fullscreenButton: false, infoBox: false,
-      selectionIndicator: false, requestRenderMode: false,
+      // draw only when something changed (see keepRendering): an idle map costs nothing, so the
+      // panels, scrolling and clicks stay smooth
+      selectionIndicator: false, requestRenderMode: true, maximumRenderTimeChange: Infinity,
     });
     const v = this.viewer, scene = v.scene;
-    // crisp edges: draw at the screen's real pixel density and anti-alias
+    // crisp edges: draw at the screen's pixel density, up to 1.5x (4x the pixels at 2x costs too much), and anti-alias
     v.useBrowserRecommendedResolution = false;
+    v.resolutionScale = Math.min(1, 1.5 / (window.devicePixelRatio || 1));
     if (scene.msaaSupported) scene.msaaSamples = 4;
     else scene.postProcessStages.fxaa.enabled = true;
+    scene.postRender.addEventListener(() => this.keepRendering());
+    window.addEventListener("resize", this.onResize);
     scene.globe.depthTestAgainstTerrain = true;
     scene.globe.showGroundAtmosphere = true;
     scene.globe.enableLighting = false;
@@ -143,12 +148,12 @@ export class GlobeController {
 
     this.handler = new C.ScreenSpaceEventHandler(scene.canvas);
     this.handler.setInputAction((e: { position: InstanceType<CesiumNS["Cartesian2"]> }) => this.click(e.position), C.ScreenSpaceEventType.LEFT_CLICK);
-    let last = 0;
+    // hover when the mouse pauses, not on every move: looking up what is under the cursor costs a frame
+    let hoverTimer = 0;
     this.handler.setInputAction((e: { endPosition: InstanceType<CesiumNS["Cartesian2"]> }) => {
-      const now = performance.now();
-      if (now - last < 60) return;
-      last = now;
-      this.hover(e.endPosition);
+      const pos = C.Cartesian2.clone(e.endPosition);
+      clearTimeout(hoverTimer);
+      hoverTimer = window.setTimeout(() => { if (!this.viewer.isDestroyed()) this.hover(pos); }, 70);
     }, C.ScreenSpaceEventType.MOUSE_MOVE);
 
     if (ionToken) void this.setTerrain(ionToken);
@@ -441,9 +446,32 @@ export class GlobeController {
     } else if (id.startsWith("ev:")) this.h.onPickEvent(id.slice(3));
   }
 
+  /** What is under the cursor, for the tooltip, found on the CPU where it can be (a GPU pick redraws the scene). */
+  private hoverId(pos: InstanceType<CesiumNS["Cartesian2"]>): string | null {
+    if (this.mapView !== "flat" || !this.is2D) return this.pickId(pos);
+    const scene = this.viewer.scene;
+    if (this.pins.show) {
+      // the nearest flood dot within a few pixels
+      let best = 9, hit: string | null = null;
+      const win = new this.C.Cartesian2();
+      for (let i = 0; i < this.pins.length; i++) {
+        const p = this.pins.get(i);
+        if (!p.show || !scene.cartesianToCanvasCoordinates(p.position, win)) continue;
+        const d = Math.hypot(win.x - pos.x, win.y - pos.y) - p.pixelSize / 2;
+        if (d < best) { best = d; hit = p.id as string; }
+      }
+      if (hit) return hit;
+    }
+    const at = this.viewer.camera.pickEllipsoid(pos);
+    if (!at) return null;
+    const g = this.C.Cartographic.fromCartesian(at);
+    const i = basinAt(this.C.Math.toDegrees(g.longitude), this.C.Math.toDegrees(g.latitude), this.basins.all);
+    return i >= 0 ? "b:" + i : null;
+  }
+
   private hover(pos: InstanceType<CesiumNS["Cartesian2"]>) {
     if (!this.worldMode) return this.h.onHover(null);
-    const id = this.pickId(pos);
+    const id = this.hoverId(pos);
     if (!id) return this.h.onHover(null);
     if (id.startsWith("b:")) {
       const idx = Number(id.slice(2)), b = this.basins.basin(idx);
@@ -703,7 +731,41 @@ export class GlobeController {
     if (this.worldMode) this.spots.tick(t);
   }
 
+  /** Keep drawing for the next ms (after any change the map should show). */
+  wake(ms = 700) {
+    if (this.viewer.isDestroyed()) return;
+    this.awakeUntil = Math.max(this.awakeUntil, performance.now() + ms);
+    this.viewer.scene.requestRender();
+  }
+
+  private awakeUntil = 0;
+  private pulseTimer = 0;
+  private onResize = () => this.wake();
+
+  /** After each frame: draw the next one only while something moves. The replay (animated water), a morph,
+   *  a layer still building and the moments after a change get every frame; the pulse rings ~15 fps. */
+  private keepRendering() {
+    const scene = this.viewer.scene;
+    if (performance.now() < this.awakeUntil || this.replay || scene.mode === this.C.SceneMode.MORPHING || this.building()) {
+      scene.requestRender();
+    } else if (this.worldMode && this.spots.animating && !this.pulseTimer) {
+      this.pulseTimer = window.setTimeout(() => { this.pulseTimer = 0; if (!this.viewer.isDestroyed()) scene.requestRender(); }, 66);
+    }
+  }
+
+  /** Is a primitive still being built (in a web worker)? Its first frame needs a render to appear. */
+  private building() {
+    const P = this.viewer.scene.primitives;
+    for (let i = 0; i < P.length; i++) {
+      const p = P.get(i) as { ready?: boolean; show?: boolean };
+      if (p.ready === false && p.show !== false) return true;
+    }
+    return false;
+  }
+
   destroy() {
+    window.removeEventListener("resize", this.onResize);
+    if (this.pulseTimer) clearTimeout(this.pulseTimer);
     this.handler.destroy();
     this.spots.destroy();
     this.basins.destroy();

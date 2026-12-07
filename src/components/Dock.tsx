@@ -135,7 +135,8 @@ function ReplayTimeline() {
   if (!ev) return null;
   const days = replay?.days ?? 14;
   const maxRise = (replay?.maxRise ?? 8) * SCENARIOS[3].mult;
-  const cov = satelliteCoverage(ev.year, days);
+  const passDays = replay?.observed?.sceneDates?.map((d) => (Date.parse(d) - Date.parse(ev.start)) / 864e5 + 0.5) ?? null;
+  const cov = satelliteCoverage(ev.year, days, passDays);
   const mult = SCENARIOS[scenario].mult;
   const L = 40, R = 12, T = 16, B = h - 15;
   const x = (d: number) => L + ((w - L - R) * d) / days;

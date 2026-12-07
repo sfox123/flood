@@ -348,12 +348,11 @@ export const CATALOG: DatasetSpec[] = [
     found:
       "Exported 4 Dec 2026 from Earth Engine (project flood-intelligence): all 913 floods, 905 with a footprint at 1 km (the other 8 are too small or scattered to leave polygons over 2 km²). Each links to its DFO record, which gives the map its flooded area; 436 are also EM-DAT floods. The replay can load one flood's footprint from /api/footprint?id=<DFO number> (100 kB on average, 2 MB at most).",
     caveats: [
-      "The 3D replay doesn't draw these footprints yet: it still shows the simulated mask (UI step).",
+      "The 3D replay clips its water to the footprint and, without a GloFAS river level, sets the peak so the water fills it.",
       "MODIS sees through no cloud: footprints miss water under persistent cloud and floods shorter than a few days, so they're a lower bound.",
       "Flooded area is measured at 250 m and excludes permanent water (JRC). The drawn footprint is coarser: 1 km cells at least 20% flooded.",
       "CC BY-NC 4.0: credit Tellman et al. 2021 wherever footprints are shown, and no commercial use.",
     ],
-    todo: "Draw the real footprints in the 3D replay instead of the simulated mask (UI step).",
     detect: { files: ["^gfd.*\\.(geojson|json|csv)$"], envPaths: ["GFD_EVENTS_PATH"] },
   },
   {
@@ -378,13 +377,13 @@ export const CATALOG: DatasetSpec[] = [
     found:
       "Fetching since 4 Dec 2026: scripts/fetch_gfm.py is building the maximum Sentinel-1 extent of each of DFO's 1,289 floods since 2015 inside DFO's outline (about 100 m cells; 350 m for the largest areas). The first finished floods are served from /api/footprint?id=<DFO number>&source=gfm and merged with their DFO records, which then take GFM's measured flooded area.",
     caveats: [
-      "The 3D replay doesn't draw these footprints yet: it still shows the simulated mask (UI step).",
+      "The 3D replay clips its water to the footprint and, without a GloFAS river level, sets the peak so the water fills it.",
       "Only DFO's floods are fetched (DFO's list ends in 2023), searched inside DFO's affected-area outline; floods since 2024 need another source for their area and dates.",
       "Sentinel-1 passed every 6–12 days (12 after Sentinel-1B failed in Dec 2021), so a short flood can fall between passes and the peak is often missed: the extent is a lower bound.",
       "The window runs from a day before the flood to five days after it ends (at most 60 days); GFM's own flood layer already removes permanent and seasonal water.",
       "Credit Copernicus Emergency Management Service (GFM) wherever footprints are shown.",
     ],
-    todo: "Draw the real footprints in the 3D replay instead of the simulated mask (UI step).",
+    todo: "Floods since 2024: search GFM over each EM-DAT flood's districts and dates (DFO's list ends in 2023).",
     detect: { files: ["^gfm_events\\.json$"] },
   },
 

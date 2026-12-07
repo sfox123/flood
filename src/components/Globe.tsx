@@ -7,6 +7,7 @@ import { CURATED, autoScene, type SceneConfig } from "@/lib/cesium/scenes";
 import { filterEvents, useStore } from "@/lib/store";
 import { SCENARIOS } from "@/lib/constants";
 import { addDays, riseAt, type Hydro } from "@/lib/replay";
+import { fetchFootprint, footprintId, sceneRect, type Footprint } from "@/lib/footprint";
 
 export default function Globe({ onHover }: { onHover: (h: { x: number; y: number; html: string } | null) => void }) {
   const el = useRef<HTMLDivElement>(null);
@@ -30,7 +31,7 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
           safeArea,
         }, token);
         ctl.current = c;
-        (window as unknown as { iwmi: unknown }).iwmi = c; // handy for debugging in the console
+        Object.assign(window, { iwmi: c, iwmiStore: useStore }); // handy for debugging in the console
         syncAll(c);
 
         // animation loop: water surface + replay clock
@@ -154,10 +155,16 @@ async function onModeChange(c: GlobeController, mode: "world" | "event", id: str
   c.setWorldMode(false);
   const curated = CURATED[e.id];
   const cfg = curated ?? autoScene(e.lat, e.lon, e.areaKm2, e.affected, e.durationDays);
-  set({ replay: { eventId: e.id, ready: false, status: "Sampling terrain and building the water surface…", days: cfg.days, maxRise: cfg.maxRise, rise: 0, areaKm2: 0, peakAreaKm2: 0, towns: [], hydro: null, curated: !!curated }, day: 0 });
+  set({ replay: { eventId: e.id, ready: false, status: "Sampling terrain and building the water surface…", days: cfg.days, maxRise: cfg.maxRise, rise: 0, areaKm2: 0, peakAreaKm2: 0, towns: [], hydro: null, curated: !!curated, observed: null }, day: 0 });
 
-  let hydro: Hydro | null = null;
-  try { hydro = (await fetch(`/api/hydrograph/${encodeURIComponent(e.id)}`).then((r) => r.json())) as Hydro; } catch { hydro = null; }
+  // the river level (GloFAS when fetched) and the satellite footprint (GFD / GFM), in parallel
+  const fpId = curated ? null : footprintId(e);
+  const [hydro, footprint] = await Promise.all([
+    fetch(`/api/hydrograph/${encodeURIComponent(e.id)}`).then((r) => r.json() as Promise<Hydro>).catch(() => null),
+    fpId ? fetchFootprint(fpId).catch(() => null) : Promise.resolve(null as Footprint | null),
+  ]);
+  let partial = false;
+  if (footprint) ({ rect: cfg.rect, partial } = sceneRect(footprint));
   // automatic scenes have no hand-entered towns: use the largest GeoNames places in the scene
   if (!curated && !cfg.towns.length) {
     const { w, s: so, e: ea, n } = cfg.rect;
@@ -167,15 +174,20 @@ async function onModeChange(c: GlobeController, mode: "world" | "event", id: str
     } catch { /* no places file: replay runs without towns */ }
   }
   if (token !== replayToken) return;
-  const peakRise = hydro?.source === "glofas" && hydro.level?.length ? Math.max(...hydro.level) : cfg.maxRise;
+  const glofasRise = hydro?.source === "glofas" && hydro.level?.length ? Math.max(...hydro.level) : null;
 
   try {
-    const r = await c.startReplay(cfg, s.exag, peakRise);
+    const r = await c.startReplay(cfg, s.exag, glofasRise ?? cfg.maxRise, footprint);
     if (token !== replayToken) return;
+    // without a measured river level, an observed footprint sets the peak: the rise that fills it
+    const peakRise = glofasRise ?? r.observedRise() ?? cfg.maxRise;
+    const observed = footprint && r.observed
+      ? { source: footprint.source, credit: footprint.credit, km2: footprint.km2, scenes: footprint.scenes, dates: footprint.dates, sceneDates: footprint.sceneDates, partial }
+      : null;
     const L = useStore.getState().layers;
     r.setVisible(L.water); r.setClip(L.clip); r.setExtentVisible(L.extent); r.setDepthColors(L.depth); r.setTownsVisible(L.towns);
     const peakAreaKm2 = r.areaAt(peakRise);
-    set({ replay: { ...useStore.getState().replay!, ready: true, status: "", maxRise: peakRise, peakAreaKm2, hydro }, day: cfg.days * 0.05, playing: true });
+    set({ replay: { ...useStore.getState().replay!, ready: true, status: "", maxRise: peakRise, peakAreaKm2, hydro, observed }, day: cfg.days * 0.05, playing: true });
     applyDay();
   } catch (err) {
     if (token !== replayToken) return;

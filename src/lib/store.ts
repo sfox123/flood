@@ -19,6 +19,8 @@ export interface ReplayState {
   towns: { name: string; pop: number; margin: number }[];
   hydro: Hydro | null;
   curated: boolean;
+  /** The satellite footprint the water is clipped to; null = simulated mask. */
+  observed: { source: "gfd" | "gfm"; credit: string; km2: number | null; scenes: number | null; dates: [string, string] | null; sceneDates: string[] | null; partial: boolean } | null;
 }
 
 interface State {

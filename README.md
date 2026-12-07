@@ -199,13 +199,18 @@ geoBoundaries).
    slopes with the river.
 3. Build a water mesh on that surface and raise it by the hydrograph's rise.
    The globe hides the water wherever the ground is higher.
-4. A data texture carries HAND, the satellite extent mask and permanent water
-   into a GLSL material that clips, colours by depth and animates the water.
+4. A data texture carries HAND and permanent water, and a second texture the
+   flood-extent mask, into a GLSL material that clips, colours by depth and
+   animates the water.
 
-What is real and what is modelled is listed in the replay's dossier. Today the
-extent mask is **simulated** (GFM-like) and the hydrograph is **synthetic**
-unless you fetched GloFAS data. To use observed extents, replace
-`buildMask()` with a GFM or GFD raster for the event.
+The extent mask is the flood's **observed footprint** when it has one: the
+Global Flood Database (MODIS, 2000–2018) or Copernicus GFM (Sentinel-1, DFO's
+floods 2015–2023), fetched from `/api/footprint` and drawn at 1024 px. The
+scene is framed on the footprint (the most flooded 220 km of a larger one) and,
+without a GloFAS river level, the peak rise is set so the water fills it. Floods
+without a footprint fall back to a **simulated** low-ground mask. The hydrograph
+is **synthetic** unless you fetched GloFAS data. The replay's dossier lists
+what is real and what is modelled for each flood.
 
 ### Basemaps
 
@@ -219,7 +224,7 @@ unless you fetched GloFAS data. To use observed extents, replace
 
 ## Roadmap ideas
 
-- Real GFM / GFD extents per event in place of the simulated mask.
+- Satellite extents for floods since 2024 (GFM over EM-DAT districts and dates).
 - WorldPop / GHSL population grids for exposure instead of scaled records.
 - Geocoder for EM-DAT and DesInventar rows.
 - "Ask the archive" natural-language queries and analogue finder (from the

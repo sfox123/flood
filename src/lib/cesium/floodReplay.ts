@@ -6,18 +6,21 @@
 //    surface that follows the valleys.
 // 3. Build a water mesh at S and raise it by the hydrograph's rise. The globe's
 //    terrain hides it wherever ground is higher (depth test against terrain).
-// 4. A data texture carries HAND (R), the observed-extent mask (G) and
-//    permanent water (B) into the shader, which clips the water to the mask,
-//    colours it by depth and animates the surface.
+// 4. A data texture carries HAND (R) and permanent water (B) into the shader; a
+//    second texture carries the flood-extent mask, which clips the water. The
+//    shader also colours the water by depth and animates the surface.
 //
-// The observed-extent mask is SIMULATED here (GFM-like). Swap buildMask() for a
-// real GFM / GFD raster for an event when you have one.
+// The mask is the flood's OBSERVED footprint when it has one (Global Flood
+// Database / Copernicus GFM, drawn at 1024 px so the edges follow the satellite
+// outline) and a SIMULATED low-HAND mask otherwise.
 import type { Primitive, Material, Viewer, Entity } from "cesium";
 import type { CesiumNS } from "./loader";
 import type { SceneConfig, Town } from "./scenes";
+import { rasterize, type Footprint } from "../footprint";
 
 const GW = 112, GH = 112;
 const HAND_MAX = 40; // metres encoded in the texture's R channel
+const MASK_PX = 1024; // observed-footprint mask texture size
 
 export interface ReplayStats {
   areaKm2: number;
@@ -32,7 +35,7 @@ czm_material czm_getMaterial(czm_materialInput materialInput) {
   float hand = t.r * handMax;
   float depth = rise - hand;
   float wet = smoothstep(-0.2, 0.35, depth);
-  float a = wet * mix(1.0, smoothstep(0.35, 0.6, t.g), clip * (1.0 - t.b));
+  float a = wet * mix(1.0, smoothstep(0.35, 0.6, texture(maskTex, st).r), clip * (1.0 - t.b));
   vec2 p = st * vec2(1400.0, 1400.0);
   float w1 = sin(p.x * 0.9 + time * 1.6 + sin(p.y * 0.45) * 1.7);
   float w2 = sin(p.y * 1.25 - time * 1.2 + sin(p.x * 0.6) * 1.3);
@@ -59,6 +62,8 @@ export class FloodReplay {
   private S = new Float32Array(GW * GH); // normal river surface
   private sea = new Uint8Array(GW * GH);
   private mask = new Uint8Array(GW * GH);
+  private maskImg: HTMLCanvasElement | null = null;
+  private footprint: Footprint | null = null;
   private towns: (Town & { h: number })[] = [];
   private water: Primitive | null = null;
   private material: Material | null = null;
@@ -81,9 +86,13 @@ export class FloodReplay {
     return (((r.e - r.w) * 111.32 * Math.cos(lat)) * ((r.n - r.s) * 110.57)) / (GW * GH);
   }
 
-  async init(exag: number, peakRise: number) {
+  /** Is the mask a real satellite footprint (rather than simulated)? */
+  get observed() { return !!this.footprint; }
+
+  async init(exag: number, peakRise: number, footprint: Footprint | null = null) {
     const C = this.C, r = this.cfg.rect;
     this.exag = exag;
+    this.footprint = footprint;
     const pts: InstanceType<CesiumNS["Cartographic"]>[] = [];
     for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) pts.push(C.Cartographic.fromDegrees(r.w + ((r.e - r.w) * i) / (GW - 1), r.s + ((r.n - r.s) * j) / (GH - 1)));
     const tp = pts.concat(this.cfg.towns.map((t) => C.Cartographic.fromDegrees(t.lon, t.lat)));
@@ -134,14 +143,49 @@ export class FloodReplay {
     }
   }
 
-  /** Simulated satellite flood extent at peak (GFM-like): low HAND, roughened. */
+  /** The flood-extent mask: the observed footprint, or a simulated one (low HAND, roughened). */
   private buildMask(peakRise: number) {
+    if (this.footprint) {
+      // grid copy (for the area and town statistics) and a sharp texture (for the shader)
+      const low = rasterize(this.footprint, this.cfg.rect, GW, GH).getContext("2d")!.getImageData(0, 0, GW, GH).data;
+      for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) this.mask[j * GW + i] = low[((GH - 1 - j) * GW + i) * 4 + 3] >= 128 ? 1 : 0;
+      this.maskImg = rasterize(this.footprint, this.cfg.rect, MASK_PX, MASK_PX);
+      return;
+    }
     let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let k = 0; k < GW * GH; k++) {
       const hand = this.H[k] - this.S[k];
       this.mask[k] = !this.sea[k] && hand < peakRise * 0.92 + (rnd() - 0.5) * 3 ? 1 : 0;
     }
+    const c = document.createElement("canvas");
+    c.width = GW; c.height = GH;
+    const g = c.getContext("2d")!;
+    const im = g.createImageData(GW, GH);
+    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+      const o = ((GH - 1 - j) * GW + i) * 4, v = this.mask[j * GW + i] * 255;
+      im.data[o] = im.data[o + 1] = im.data[o + 2] = v; im.data[o + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+    const big = document.createElement("canvas");
+    big.width = GW * 4; big.height = GH * 4;
+    const bg = big.getContext("2d")!;
+    bg.filter = "blur(2px)";
+    bg.drawImage(c, 0, 0, big.width, big.height);
+    this.maskImg = big;
+  }
+
+  /**
+   * With an observed footprint and no measured river level: the rise (m above the river
+   * surface) at which the water fills most of the footprint (85th percentile of HAND inside it).
+   */
+  observedRise(): number | null {
+    if (!this.footprint) return null;
+    const hand: number[] = [];
+    for (let k = 0; k < GW * GH; k++) if (this.mask[k] && !this.sea[k]) hand.push(this.H[k] - this.S[k]);
+    if (hand.length < 4) return null;
+    hand.sort((a, b) => a - b);
+    return Math.max(1.5, Math.min(20, hand[Math.floor(hand.length * 0.85)] + 0.5));
   }
 
   private dataTexture(): HTMLCanvasElement {
@@ -152,7 +196,7 @@ export class FloodReplay {
     for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
       const k = j * GW + i, o = ((GH - 1 - j) * GW + i) * 4;
       im.data[o] = Math.min(255, Math.round(((this.H[k] - this.S[k]) / HAND_MAX) * 255));
-      im.data[o + 1] = this.mask[k] * 255;
+      im.data[o + 1] = 0;
       im.data[o + 2] = this.sea[k] * 255;
       im.data[o + 3] = 255;
     }
@@ -208,8 +252,9 @@ export class FloodReplay {
     if (!this.material) {
       this.material = new C.Material({
         fabric: {
-          type: "IwmiFloodWater",
-          uniforms: { tex: this.dataTexture(), rise: 0, handMax: HAND_MAX, time: 0, clip: 1, depthMode: 0 },
+          // no fixed type: Cesium caches a typed material and deep-clones its uniforms into the next
+          // one, which fails on canvas textures (the second replay of a session would not build)
+          uniforms: { tex: this.dataTexture(), maskTex: this.maskImg!, rise: 0, handMax: HAND_MAX, time: 0, clip: 1, depthMode: 0 },
           source: WATER_GLSL,
         },
         translucent: true,
@@ -231,22 +276,23 @@ export class FloodReplay {
     this.setRise(this.rise);
   }
 
+  /** The mask drawn on the terrain in purple ("Observed max extent" layer). */
   private buildExtent() {
-    const C = this.C, r = this.cfg.rect;
-    const c = document.createElement("canvas");
-    c.width = GW; c.height = GH;
-    const g = c.getContext("2d")!;
-    const im = g.createImageData(GW, GH);
-    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
-      const o = ((GH - 1 - j) * GW + i) * 4, on = this.mask[j * GW + i];
-      im.data[o] = 168; im.data[o + 1] = 85; im.data[o + 2] = 247; im.data[o + 3] = on ? 110 : 0;
-    }
-    g.putImageData(im, 0, 0);
+    const C = this.C, r = this.cfg.rect, src = this.maskImg!;
     const big = document.createElement("canvas");
-    big.width = GW * 4; big.height = GH * 4;
+    big.width = src.width; big.height = src.height;
     const bg = big.getContext("2d")!;
-    bg.filter = "blur(3px)";
-    bg.drawImage(c, 0, 0, big.width, big.height);
+    bg.fillStyle = "rgba(168,85,247,0.45)";
+    bg.fillRect(0, 0, big.width, big.height);
+    if (this.footprint) { // the footprint canvas is transparent outside the flood: keep the purple only inside
+      bg.globalCompositeOperation = "destination-in";
+      bg.drawImage(src, 0, 0);
+    } else { // the simulated mask is black/white: use it as a luminance mask
+      const m = src.getContext("2d")!.getImageData(0, 0, src.width, src.height).data;
+      const im = bg.getImageData(0, 0, big.width, big.height);
+      for (let o = 0; o < m.length; o += 4) im.data[o + 3] = Math.round((im.data[o + 3] * m[o]) / 255);
+      bg.putImageData(im, 0, 0);
+    }
     this.extent = this.viewer.entities.add({
       show: false,
       rectangle: {

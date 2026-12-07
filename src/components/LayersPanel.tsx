@@ -40,8 +40,8 @@ export default function LayersPanel() {
               <div className="sec">
                 <div className="label">Water</div>
                 <Toggle label="3D flood water" checked={s.layers.water} onChange={(v) => s.setLayer("water", v)} />
-                <Toggle label="Clip to satellite extent" checked={s.layers.clip} onChange={(v) => s.setLayer("clip", v)} />
-                <Toggle label={<><i className="sw" style={{ background: "#a855f7" }} />Observed max extent</>} checked={s.layers.extent} onChange={(v) => s.setLayer("extent", v)} />
+                <Toggle label={s.replay?.observed ? "Clip to satellite extent" : "Clip to simulated extent"} checked={s.layers.clip} onChange={(v) => s.setLayer("clip", v)} />
+                <Toggle label={<><i className="sw" style={{ background: "#a855f7" }} />{s.replay?.observed ? `Observed max extent (${s.replay.observed.source === "gfm" ? "Sentinel-1" : "MODIS"})` : "Simulated max extent"}</>} checked={s.layers.extent} onChange={(v) => s.setLayer("extent", v)} />
                 <Toggle label="Colour by depth" checked={s.layers.depth} onChange={(v) => s.setLayer("depth", v)} />
                 <Toggle label="Settlements" checked={s.layers.towns} onChange={(v) => s.setLayer("towns", v)} />
                 {s.layers.depth && (<><div className="legend" style={{ background: "linear-gradient(90deg,#8cf2ff,#009ef2,#2633bf,#8c26a6)", marginTop: 6 }} /><div className="ll"><span>shallow</span><span>deep</span></div></>)}

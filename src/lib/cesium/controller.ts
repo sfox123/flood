@@ -11,6 +11,7 @@ import { makeFreeTerrain } from "./terrain";
 import { aggregateHex, resForHeight, type HexCell } from "./hex";
 import { HotspotLayer, type VizStyle } from "./hotspots";
 import { FloodReplay } from "./floodReplay";
+import type { Footprint } from "../footprint";
 import type { SceneConfig } from "./scenes";
 
 export interface GlobeHandlers {
@@ -476,12 +477,12 @@ export class GlobeController {
   }
 
   // ---------------------------------------------------------------- replay
-  async startReplay(cfg: SceneConfig, exag: number, peakRise: number): Promise<FloodReplay> {
+  async startReplay(cfg: SceneConfig, exag: number, peakRise: number, footprint: Footprint | null = null): Promise<FloodReplay> {
     this.stopReplay();
     const r = new FloodReplay(this.C, this.viewer, cfg);
     this.replay = r;
     r.flyTo();
-    await r.init(exag, peakRise);
+    await r.init(exag, peakRise, footprint);
     return r;
   }
 

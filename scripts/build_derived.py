@@ -311,7 +311,10 @@ def load_gfm(folder: Path, dfo_by_id: dict):
         g = shape(geo)
         lon, lat = (d["lon"], d["lat"]) if d.get("lon") is not None else inside_point(g)
         extents.append({"type": "Feature", "properties": {"id": pr["dfo_id"], "start": pr["start"], "km2": pr["floodedKm2"],
-                                                          "scenes": pr["scenes"], "source": "Copernicus GFM"}, "geometry": geo})
+                                                          "scenes": pr["scenes"], "source": "Copernicus GFM",
+                                                          "dates": [pr["sceneDates"][0], pr["sceneDates"][-1]] if pr.get("sceneDates") else None,
+                                                          "sceneDates": pr.get("sceneDates")},
+                         "geometry": geo})
         events.append({k: v for k, v in {
             "id": pr["dfo_id"], "start": pr["start"], "end": pr["end"], "country": d.get("country") or pr.get("country"),
             "iso": d.get("iso") or pr.get("iso"), "cause": d.get("cause"), "deaths": d.get("deaths"), "displaced": d.get("displaced"),

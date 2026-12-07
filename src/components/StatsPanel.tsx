@@ -174,12 +174,28 @@ function ReplayCard({ ev }: { ev: FloodEvent }) {
         <Lineage name="Satellite imagery" kind="real" text="Esri / Sentinel-2 / NASA MODIS tiles, as selected." />
         <Lineage name="Terrain" kind="real" text={terrain} />
         <Lineage name="River surface" kind="model" text="HAND-style proxy computed from the terrain (local valley floor, smoothed)." />
-        <Lineage name="Hydrograph" kind={glofas ? "real" : "sim"} text={glofas ? `GloFAS v4 discharge (${replay?.hydro?.station ?? "nearest cell"}).` : "Synthetic unit hydrograph scaled to the event. Run scripts/fetch_glofas.py for real discharge."} />
-        <Lineage name="Flood extent" kind="sim" text="Simulated GFM-style mask. Connect GFM (Sentinel-1) or GFD (MODIS) for observed extents." />
+        <Lineage name="Hydrograph" kind={glofas ? "real" : "sim"} text={glofas ? `GloFAS v4 discharge (${replay?.hydro?.station ?? "nearest cell"}).` : `Synthetic unit hydrograph${replay?.observed ? ", its peak set so the water fills the observed extent" : " scaled to the event"}. Run scripts/fetch_glofas.py for real discharge.`} />
+        <Lineage name="Flood extent" kind={replay?.observed ? "real" : "sim"} text={extentText(replay?.observed ?? null, !!replay?.ready)} />
         <Lineage name="People exposed" kind="model" text="Recorded affected population scaled by the inundated share of the peak area." />
       </div>
     </>
   );
+}
+
+const fmtDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+function extentText(o: NonNullable<ReturnType<typeof useStore.getState>["replay"]>["observed"], ready: boolean) {
+  if (!o) return ready
+    ? "Simulated mask (low ground near rivers): no satellite footprint for this flood. GFD covers large floods 2000–2018, Copernicus GFM DFO's floods 2015–2023."
+    : "Looking for a satellite footprint…";
+  const area = o.km2 != null ? ` ${Math.round(o.km2).toLocaleString("en")} km² flooded.` : "";
+  const part = o.partial ? " The footprint is wider than the scene: the replay shows its most flooded part." : "";
+  if (o.source === "gfm") {
+    const when = o.dates ? (o.dates[0] === o.dates[1] ? ` on ${fmtDay(o.dates[0])}` : `, ${fmtDay(o.dates[0])} to ${fmtDay(o.dates[1])}`) : "";
+    const passes = o.scenes != null ? ` from ${o.scenes} Sentinel-1 pass${o.scenes === 1 ? "" : "es"}` : "";
+    return `Copernicus GFM: largest flood extent seen${passes}${when} (radar, sees through cloud; passes are days apart, so the true peak may be larger).${area}${part} Credit: Copernicus Emergency Management Service.`;
+  }
+  return `Global Flood Database: MODIS footprint over the whole flood (1 km cells at least 20% flooded; cloud can hide water).${area}${part} Tellman et al. 2021, CC BY-NC 4.0.`;
 }
 
 function Lineage({ name, kind, text }: { name: string; kind: "real" | "model" | "sim"; text: string }) {

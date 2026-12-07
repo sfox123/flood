@@ -1,6 +1,6 @@
 // Owns the Cesium viewer. React components talk to the globe only through
 // this class, which keeps the imperative 3D code out of the render cycle.
-import type { Viewer, ImageryLayer, PointPrimitiveCollection, LabelCollection, ScreenSpaceEventHandler, Cartesian3, TerrainProvider } from "cesium";
+import type { Viewer, ImageryLayer, PointPrimitiveCollection, LabelCollection, BillboardCollection, ScreenSpaceEventHandler, Cartesian3, Matrix4, TerrainProvider } from "cesium";
 import { latLngToCell } from "h3-js";
 import type { CesiumNS } from "./loader";
 import type { FloodEvent, Metric } from "../types";
@@ -37,6 +37,12 @@ const LEVEL_FROM = 1.5e6;
 const M_PER_DEG = (Math.PI * R_EARTH) / 180;
 /** The world map's frame: all land from Tierra del Fuego to the Arctic coast. */
 const WORLD = { w: -180, e: 180, s: -57, n: 83 };
+/** Pins closer than this on screen (px) merge into one bubble with a count. */
+const CLUSTER_PX = 44;
+/** At most this many flood names on the map at once. */
+const MAX_LABELS = 5;
+/** Where a flood's name may go around its pin: [right (1) or left (-1), above (-1) or below (1)]. */
+const LABEL_SPOTS = [[1, -1], [1, 1], [-1, -1], [-1, 1]] as const;
 const LOOK = {
   flat: { ocean: "#eef2f6", space: "#eef2f6" },
   globe: { ocean: "#0e1622", space: "#060b13" },
@@ -65,6 +71,18 @@ export class GlobeController {
   private hexRes = -1;
   private pins: PointPrimitiveCollection;
   private pinLabels: LabelCollection;
+  /** Count bubbles standing in for pins that would overlap. */
+  private clusters: BillboardCollection;
+  private clusterIds = new Map<string, string[]>();
+  private bubbles = new Map<string, { key: string; canvas: HTMLCanvasElement; size: number }>();
+  private clusterView: Matrix4;
+  private clusterZoom = 0;
+  private lastCluster = 0;
+  private clusterDirty = true;
+  /** Event index (into events / pins) of each landmark label. */
+  private labelOf: number[] = [];
+  private eventIndex = new Map<string, number>();
+  private selectedEvent: string | null = null;
   private handler: ScreenSpaceEventHandler;
   private events: FloodEvent[] = [];
   private byId = new Map<string, FloodEvent>();
@@ -113,7 +131,9 @@ export class GlobeController {
     this.watchImagery(this.base);
 
     this.pins = scene.primitives.add(new C.PointPrimitiveCollection()) as PointPrimitiveCollection;
+    this.clusters = scene.primitives.add(new C.BillboardCollection({ scene })) as BillboardCollection;
     this.pinLabels = scene.primitives.add(new C.LabelCollection()) as LabelCollection;
+    this.clusterView = new C.Matrix4();
 
     this.basins = new BasinLayer(C, v);
     this.spots = new HotspotLayer(C, v, () => { if (this.labels) v.imageryLayers.raiseToTop(this.labels); });
@@ -134,17 +154,15 @@ export class GlobeController {
     scene.preRender.addEventListener(() => this.levelOnZoomOut());
     v.camera.percentageChanged = 0.15;
     v.camera.changed.addEventListener(() => this.onCamera());
-    // hide pins and labels on the far side of the globe (they ignore depth so terrain never buries them)
-    let lastOcc = 0;
+    // re-group pins and pick labels as the view changes: a few times a second while moving, once when it stops
     scene.preRender.addEventListener(() => {
-      const now = performance.now();
-      if (now - lastOcc < 120 || (!this.pins.show && !this.pinLabels.show)) return;
-      lastOcc = now;
-      const flat = scene.mode !== C.SceneMode.SCENE3D; // no far side on the flat map
-      const occ = new C.EllipsoidalOccluder(C.Ellipsoid.WGS84, v.camera.positionWC);
-      for (let i = 0; i < this.pins.length; i++) { const p = this.pins.get(i); p.show = flat || occ.isPointVisible(p.position); }
-      for (let i = 0; i < this.pinLabels.length; i++) { const l = this.pinLabels.get(i); l.show = flat || occ.isPointVisible(l.position); }
+      if (!this.pins.show && !this.pinLabels.show) return;
+      if (performance.now() - this.lastCluster < 180) return;
+      const z = this.zoomHeight();
+      if (!this.clusterDirty && C.Matrix4.equalsEpsilon(v.camera.viewMatrix, this.clusterView, 1e-6) && Math.abs(z - this.clusterZoom) <= z * 1e-3) return;
+      this.recluster();
     });
+    v.camera.moveEnd.addEventListener(() => { this.recluster(); this.wake(250); });
 
     this.handler = new C.ScreenSpaceEventHandler(scene.canvas);
     this.handler.setInputAction((e: { position: InstanceType<CesiumNS["Cartesian2"]> }) => this.click(e.position), C.ScreenSpaceEventType.LEFT_CLICK);
@@ -359,8 +377,13 @@ export class GlobeController {
     const h = this.zoomHeight(), globe = this.mapView === "globe";
     this.spots.setVisible(this.worldMode && globe && this.show.hex);
     this.basins.setVisible(this.worldMode);
+    const was = [this.pins.show, this.pinLabels.show];
     this.pins.show = this.worldMode && this.show.pins && h < 4.5e6;
     this.pinLabels.show = this.worldMode && h < 9e6;
+    this.clusters.show = this.pins.show;
+    // single floods on top: the cells step back to a faint backdrop
+    this.spots.setDim(this.pins.show && globe);
+    if (was[0] !== this.pins.show || was[1] !== this.pinLabels.show) { this.clusterDirty = true; this.wake(); }
   }
 
   private onCamera() {
@@ -384,7 +407,9 @@ export class GlobeController {
     const C = this.C;
     this.pins.removeAll();
     this.pinLabels.removeAll();
-    for (const e of this.events) {
+    this.labelOf = [];
+    this.eventIndex = new Map(this.events.map((e, i) => [e.id, i]));
+    for (const [i, e] of this.events.entries()) {
       const size = 5 + Math.min(9, Math.log10(1 + (e.deaths ?? 0)) * 2.2);
       this.pins.add({
         id: "ev:" + e.id,
@@ -396,7 +421,9 @@ export class GlobeController {
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       });
       if (e.landmark) {
+        this.labelOf.push(i);
         this.pinLabels.add({
+          show: false,
           id: "ev:" + e.id,
           position: C.Cartesian3.fromDegrees(e.lon, e.lat, 50),
           text: `${e.name} · ${e.year}`,
@@ -412,7 +439,185 @@ export class GlobeController {
         });
       }
     }
+    this.markSelected(this.selectedEvent, true);
     this.applyVisibility();
+    this.recluster();
+  }
+
+  /** The selected flood keeps its own pin (never folded into a bubble), ringed. */
+  setSelectedEvent(id: string | null) {
+    if (id === this.selectedEvent) return;
+    this.markSelected(this.selectedEvent, false);
+    this.selectedEvent = id;
+    this.markSelected(id, true);
+    this.clusterDirty = true;
+    this.wake();
+  }
+
+  private markSelected(id: string | null, on: boolean) {
+    const i = id ? this.eventIndex.get(id) : undefined;
+    if (i == null || i >= this.pins.length) return;
+    const p = this.pins.get(i), flat = this.mapView === "flat";
+    p.outlineColor = this.C.Color.fromCssColorString(on ? (flat ? "#0f172a" : "#ffffff") : flat ? "#ffffff" : "#020617");
+    p.outlineWidth = on ? 3 : 1.5;
+  }
+
+  // ---------------------------------------------------------------- pins: bubbles and labels
+  /**
+   * Re-group the pins for the current view. Pins closer than CLUSTER_PX on screen merge into one
+   * bubble with a count, at the deadliest flood of the group; and only the deadliest landmark
+   * floods whose names fit in the clear area without overlapping each other are labelled.
+   */
+  private recluster() {
+    const C = this.C, scene = this.viewer.scene, cam = this.viewer.camera;
+    this.lastCluster = performance.now();
+    this.clusterDirty = false;
+    C.Matrix4.clone(cam.viewMatrix, this.clusterView);
+    this.clusterZoom = this.zoomHeight();
+    this.clusters.removeAll();
+    this.clusterIds.clear();
+    const pinsOn = this.pins.show, labelsOn = this.pinLabels.show;
+    for (let i = 0; i < this.pins.length; i++) this.pins.get(i).show = false;
+    for (let k = 0; k < this.pinLabels.length; k++) this.pinLabels.get(k).show = false;
+    if ((!pinsOn && !labelsOn) || !this.events.length) return;
+
+    // which floods are on screen, and where (far side of the globe and off-screen ones skipped)
+    const W = scene.canvas.clientWidth, H = scene.canvas.clientHeight, M = 30, n = this.events.length;
+    const occ = scene.mode === C.SceneMode.SCENE3D ? new C.EllipsoidalOccluder(C.Ellipsoid.WGS84, cam.positionWC) : null;
+    const rect = cam.computeViewRectangle(C.Ellipsoid.WGS84);
+    const xs = new Float64Array(n).fill(NaN), ys = new Float64Array(n);
+    const win = new C.Cartesian2(), vis: number[] = [];
+    // what a label must not cover: bubbles and pins, as [x0, y0, x1, y1, event index]
+    const marks: number[][] = [];
+    const mark = (i: number, r: number) => marks.push([xs[i] - r, ys[i] - r, xs[i] + r, ys[i] + r, i]);
+    for (let i = 0; i < n; i++) {
+      const e = this.events[i], pos = this.pins.get(i).position;
+      if (rect && !inRect(rect, e.lon, e.lat)) continue;
+      if (occ && !occ.isPointVisible(pos)) continue;
+      if (!scene.cartesianToCanvasCoordinates(pos, win)) continue;
+      if (win.x < -M || win.y < -M || win.x > W + M || win.y > H + M) continue;
+      xs[i] = win.x; ys[i] = win.y;
+      vis.push(i);
+    }
+
+    if (pinsOn) {
+      // greedy: deadliest first; each pin joins the nearest group seed within reach, else seeds its own
+      const rank = (i: number) => (this.events[i].deaths ?? 0) + Math.log10(1 + (this.events[i].affected ?? 0)) / 10;
+      const order = vis.filter((i) => this.events[i].id !== this.selectedEvent).sort((a, b) => rank(b) - rank(a));
+      const R = CLUSTER_PX, grid = new Map<number, number[]>(), groups = new Map<number, number[]>();
+      const key = (gx: number, gy: number) => gx * 65536 + gy;
+      for (const i of order) {
+        const gx = Math.floor(xs[i] / R), gy = Math.floor(ys[i] / R);
+        let best = -1, bd = R * R;
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+          for (const sd of grid.get(key(gx + dx, gy + dy)) ?? []) {
+            const d = (xs[sd] - xs[i]) ** 2 + (ys[sd] - ys[i]) ** 2;
+            if (d <= bd) { bd = d; best = sd; }
+          }
+        }
+        if (best >= 0) { groups.get(best)!.push(i); continue; }
+        const k = key(gx, gy);
+        const cellSeeds = grid.get(k);
+        if (cellSeeds) cellSeeds.push(i); else grid.set(k, [i]);
+        groups.set(i, []);
+      }
+      const light = this.mapView === "flat";
+      let c = 0;
+      for (const [seed, rest] of groups) {
+        if (!rest.length) { const pin = this.pins.get(seed); pin.show = true; mark(seed, pin.pixelSize / 2 + 1); continue; }
+        const id = "cl:" + c++;
+        this.clusterIds.set(id, [seed, ...rest].map((i) => this.events[i].id));
+        const img = this.bubble(rest.length + 1, light);
+        mark(seed, img.size / 2);
+        const b = this.clusters.add({ id, position: this.pins.get(seed).position, width: img.size, height: img.size, disableDepthTestDistance: Number.POSITIVE_INFINITY });
+        b.setImage(img.key, img.canvas);
+      }
+      const sel = this.selectedEvent != null ? this.eventIndex.get(this.selectedEvent) : undefined;
+      if (sel != null && !Number.isNaN(xs[sel])) { this.pins.get(sel).show = true; mark(sel, 8); }
+    }
+
+    if (labelsOn) {
+      // name only floods the map is showing (a pin, or the flood a bubble sits on); with pins off, any on screen
+      const a = this.h.safeArea?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
+      const shown = new Set(marks.map((m) => m[4]));
+      const cand: number[] = [];
+      for (let k = 0; k < this.pinLabels.length; k++) {
+        const i = this.labelOf[k];
+        if (!Number.isNaN(xs[i]) && (!pinsOn || shown.has(i))) cand.push(k);
+      }
+      const deaths = (k: number) => this.events[this.labelOf[k]].deaths ?? 0;
+      cand.sort((p, q) => deaths(q) - deaths(p));
+      const boxes: number[][] = [];
+      const hits = (b: number[], x0: number, y0: number, x1: number, y1: number, pad: number) => x0 < b[2] + pad && x1 + pad > b[0] && y0 < b[3] + pad && y1 + pad > b[1];
+      for (const k of cand) {
+        if (boxes.length >= MAX_LABELS) break;
+        const l = this.pinLabels.get(k), i = this.labelOf[k], tw = l.text.length * 6.9;
+        // try right-above, right-below, left-above, left-below of the pin; prefer a spot clear of other bubbles too
+        let pick: number[] | null = null, fallback: number[] | null = null;
+        for (const [sx, sy] of LABEL_SPOTS) {
+          // the label's box on screen: 12 px text 10 px off the pin, 7/4 px padding
+          const x0 = sx > 0 ? xs[i] + 3 : xs[i] - 17 - tw, x1 = sx > 0 ? xs[i] + 17 + tw : xs[i] - 3;
+          const y0 = sy < 0 ? ys[i] - 26 : ys[i] + 2, y1 = y0 + 24;
+          if (x0 < a.left || x1 > W - a.right || y0 < a.top || y1 > H - a.bottom) continue;
+          if (boxes.some((b) => hits(b, x0, y0, x1, y1, 5))) continue;
+          const spot = [sx, sy, x0, y0, x1, y1];
+          if (marks.some((m) => m[4] !== i && hits(m, x0, y0, x1, y1, 1))) { fallback ??= spot; continue; }
+          pick = spot;
+          break;
+        }
+        pick ??= fallback;
+        if (!pick) continue;
+        const [sx, sy, x0, y0, x1, y1] = pick;
+        l.horizontalOrigin = sx > 0 ? C.HorizontalOrigin.LEFT : C.HorizontalOrigin.RIGHT;
+        l.pixelOffset = new C.Cartesian2(sx * 10, sy < 0 ? -10 : 18);
+        boxes.push([x0, y0, x1, y1]);
+        l.show = true;
+      }
+    }
+    scene.requestRender();
+  }
+
+  /** A round count badge, drawn once per count and theme. */
+  private bubble(n: number, light: boolean) {
+    const text = n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k`;
+    const key = `iwmi-cluster-${text}-${light ? "l" : "d"}`;
+    let b = this.bubbles.get(key);
+    if (b) return b;
+    const size = Math.round(20 + 6 * Math.log10(n)), dpr = 2, r = size / 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size * dpr;
+    const g = canvas.getContext("2d")!;
+    g.scale(dpr, dpr);
+    g.beginPath();
+    g.arc(r, r, r - 1.5, 0, Math.PI * 2);
+    g.fillStyle = light ? "rgba(255,255,255,0.96)" : "rgba(6,11,19,0.9)";
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = light ? "#13616f" : "#22d3ee";
+    g.stroke();
+    g.fillStyle = light ? "#0f3d47" : "#e6fbff";
+    g.font = `700 ${size < 26 ? 11 : 12}px Inter, system-ui, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, r, r + 0.5);
+    b = { key, canvas, size };
+    this.bubbles.set(key, b);
+    return b;
+  }
+
+  /** Clicking a bubble whose floods sit apart: zoom in until they separate. */
+  private zoomInto(evs: FloodEvent[]) {
+    const lons = evs.map((e) => e.lon), lats = evs.map((e) => e.lat);
+    const spread = Math.max(Math.max(...lons) - Math.min(...lons), Math.max(...lats) - Math.min(...lats));
+    if (spread < 0.02) return; // all at one spot (often a district's centre): zooming never splits them
+    const lon = (Math.max(...lons) + Math.min(...lons)) / 2, lat = (Math.max(...lats) + Math.min(...lats)) / 2;
+    if (this.is2D) {
+      const widthDeg = (this.zoomHeight() * 1.15) / M_PER_DEG;
+      return this.fly({ destination: this.view2D(lon, lat, Math.max(0.3, widthDeg * 0.4)), duration: 1 });
+    }
+    if (this.viewer.scene.mode !== this.C.SceneMode.SCENE3D) return;
+    const h = Math.max(2e4, this.camHeight() * 0.4);
+    this.flyToPoint(lon, lat, h / Math.sin(this.C.Math.toRadians(55)), 55, 1);
   }
 
   // ---------------------------------------------------------------- picking
@@ -443,6 +648,12 @@ export class GlobeController {
     } else if (id.startsWith("hex:")) {
       const c = this.hexCells.get(id.slice(4));
       if (c) { this.h.onPickHex(c.cell, c.ids); this.centreOn(c.lon, c.lat); }
+    } else if (id.startsWith("cl:")) {
+      const ids = this.clusterIds.get(id) ?? [];
+      const evs = ids.map((i) => this.byId.get(i)!).filter(Boolean);
+      if (!evs.length) return;
+      this.h.onPickHex(`cl:${ids[0]}:${ids.length}`, ids);
+      this.zoomInto(evs);
     } else if (id.startsWith("ev:")) this.h.onPickEvent(id.slice(3));
   }
 
@@ -451,9 +662,15 @@ export class GlobeController {
     if (this.mapView !== "flat" || !this.is2D) return this.pickId(pos);
     const scene = this.viewer.scene;
     if (this.pins.show) {
-      // the nearest flood dot within a few pixels
+      // the nearest flood dot or count bubble within a few pixels
       let best = 9, hit: string | null = null;
       const win = new this.C.Cartesian2();
+      for (let i = 0; i < this.clusters.length; i++) {
+        const b = this.clusters.get(i);
+        if (!scene.cartesianToCanvasCoordinates(b.position, win)) continue;
+        const d = Math.hypot(win.x - pos.x, win.y - pos.y) - (b.width ?? 20) / 2;
+        if (d < best) { best = d; hit = b.id as string; }
+      }
       for (let i = 0; i < this.pins.length; i++) {
         const p = this.pins.get(i);
         if (!p.show || !scene.cartesianToCanvasCoordinates(p.position, win)) continue;
@@ -483,10 +700,11 @@ export class GlobeController {
         x: pos.x, y: pos.y,
         html: `<b>${esc(basinName(b))}</b><br/>${b.km2.toLocaleString("en")} km²<br/>${evs.length ? `${evs.length} flood${evs.length === 1 ? "" : "s"} · ${Math.min(...yrs)}–${Math.max(...yrs)}<br/>${deaths.toLocaleString("en")} deaths recorded<br/><span class="mute">Click for the list</span>` : '<span class="mute">No floods in the current filters</span>'}`,
       });
-    } else if (id.startsWith("hex:")) {
-      const c = this.hexCells.get(id.slice(4));
-      if (!c) return this.h.onHover(null);
-      const evs = c.ids.map((i) => this.byId.get(i)!).filter(Boolean);
+    } else if (id.startsWith("hex:") || id.startsWith("cl:")) {
+      const ids = id.startsWith("cl:") ? this.clusterIds.get(id) : this.hexCells.get(id.slice(4))?.ids;
+      if (!ids) return this.h.onHover(null);
+      const evs = ids.map((i) => this.byId.get(i)!).filter(Boolean);
+      if (!evs.length) return this.h.onHover(null);
       const deaths = evs.reduce((a, e) => a + (e.deaths ?? 0), 0);
       const yrs = evs.map((e) => e.year);
       const top = [...evs].sort((a, b) => (b.deaths ?? 0) - (a.deaths ?? 0))[0];
@@ -767,11 +985,19 @@ export class GlobeController {
     window.removeEventListener("resize", this.onResize);
     if (this.pulseTimer) clearTimeout(this.pulseTimer);
     this.handler.destroy();
+    this.bubbles.clear();
     this.spots.destroy();
     this.basins.destroy();
     this.stopReplay();
     if (!this.viewer.isDestroyed()) this.viewer.destroy();
   }
+}
+
+/** Is lon/lat (degrees) inside a view rectangle (radians), with a small margin? Handles the antimeridian. */
+function inRect(r: { west: number; south: number; east: number; north: number }, lon: number, lat: number) {
+  const x = (lon * Math.PI) / 180, y = (lat * Math.PI) / 180, m = 0.02;
+  if (y < r.south - m || y > r.north + m) return false;
+  return r.west <= r.east ? x >= r.west - m && x <= r.east + m : x >= r.west - m || x <= r.east + m;
 }
 
 /** Rotation (as a quaternion) of the camera frame with these direction and up vectors. */

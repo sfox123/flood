@@ -1,5 +1,5 @@
 "use client";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { countryList, filterEvents, useStore } from "@/lib/store";
 import { fmt, fmtMoney } from "@/lib/format";
 import { IwmiMark } from "./Logo";
@@ -22,6 +22,17 @@ export default function TopBar() {
   const set = useStore((s) => s.set);
   const openReplay = useStore((s) => s.openReplay);
   const closeReplay = useStore((s) => s.closeReplay);
+  const bar = useRef<HTMLElement>(null);
+
+  // the panels sit below the bar: when it wraps onto two lines on a narrower screen, move them down with it
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() => root.style.setProperty("--top", `${Math.ceil(el.getBoundingClientRect().height)}px`));
+    ro.observe(el);
+    return () => { ro.disconnect(); root.style.removeProperty("--top"); };
+  }, []);
 
   const filtered = useMemo(() => filterEvents(events, yearRange, causes, includeDetected, country), [events, yearRange, causes, includeDetected, country]);
   const countries = useMemo(() => countryList(events), [events]);
@@ -40,7 +51,7 @@ export default function TopBar() {
     : 0;
 
   return (
-    <header className="glass top">
+    <header className="glass top" ref={bar}>
       <div className="brand">
         <IwmiMark />
         <div>

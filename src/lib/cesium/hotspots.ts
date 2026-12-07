@@ -25,6 +25,8 @@ export class HotspotLayer {
   private onImagery: () => void;
   private style: VizStyle = "cells";
   private visible = true;
+  /** Faded back while single-flood pins are drawn on top, so the two don't fight. */
+  private dim = false;
 
   private events: FloodEvent[] = [];
   private metric: Metric = "count";
@@ -65,6 +67,16 @@ export class HotspotLayer {
     this.visible = v;
     this.applyVisibility();
   }
+
+  /** Fade the cells (or columns, or glow) to a quiet backdrop: the single-flood pins then carry the map. */
+  setDim(d: boolean) {
+    if (d === this.dim) return;
+    this.dim = d;
+    if (this.style === "cells" || this.style === "hex") this.render();
+    else if (this.heat) this.heat.alpha = this.heatAlpha();
+  }
+
+  private heatAlpha() { return (this.style === "beams" ? 0.7 : 1) * (this.dim ? 0.35 : 1); }
 
   /** @param dataChanged the events or metric changed (not just the zoom level or selection) */
   update(events: FloodEvent[], metric: Metric, cells: HexCell[], res: number, selected: string | null, dataChanged: boolean) {
@@ -117,7 +129,7 @@ export class HotspotLayer {
     this.buildOutline(s !== "hex");
     if (s === "beams" || s === "glow") {
       if (this.heatDirty || !this.heat) this.scheduleHeat();
-      if (this.heat) this.heat.alpha = s === "beams" ? 0.7 : 1;
+      if (this.heat) this.heat.alpha = this.heatAlpha();
     } else this.dropHeat();
     this.applyVisibility();
   }
@@ -163,7 +175,7 @@ export class HotspotLayer {
           extrudedHeight: maxH * (0.04 + 0.96 * c.norm),
           vertexFormat: C.PerInstanceColorAppearance.VERTEX_FORMAT,
         }),
-        attributes: { color: C.ColorGeometryInstanceAttribute.fromColor(sel ? new C.Color(1, 1, 1, 0.95) : new C.Color(r, g, b, 0.82)) },
+        attributes: { color: C.ColorGeometryInstanceAttribute.fromColor(sel ? new C.Color(1, 1, 1, this.dim ? 0.45 : 0.95) : new C.Color(r, g, b, this.dim ? 0.25 : 0.82)) },
       });
     });
     return new C.Primitive({
@@ -187,7 +199,7 @@ export class HotspotLayer {
           height: 2500,
           vertexFormat: C.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
         }),
-        attributes: { color: C.ColorGeometryInstanceAttribute.fromColor(sel ? new C.Color(1, 1, 1, 0.95) : new C.Color(r, g, b, 0.9)) },
+        attributes: { color: C.ColorGeometryInstanceAttribute.fromColor(sel ? new C.Color(1, 1, 1, this.dim ? 0.4 : 0.95) : new C.Color(r, g, b, this.dim ? 0.3 : 0.9)) },
       });
     });
     return new C.Primitive({
@@ -301,7 +313,7 @@ export class HotspotLayer {
     const pts = heatPoints(this.events, this.metric);
     const purple = this.metric === "detected";
     const provider = createHeatProvider(C, pts, purple, HEAT_RADIUS[this.res] ?? 1, heatGain(pts, this.res));
-    const layer = new C.ImageryLayer(provider, { alpha: this.style === "beams" ? 0.7 : 1 });
+    const layer = new C.ImageryLayer(provider, { alpha: this.heatAlpha() });
     const old = this.heat;
     // slot the new layer under the old one, and drop the old once the new tiles are in
     L.add(layer, old ? L.indexOf(old) : undefined);

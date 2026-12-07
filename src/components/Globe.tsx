@@ -88,6 +88,7 @@ export default function Globe({ onHover }: { onHover: (h: { x: number; y: number
       if (s.exag !== p.exag) c.setExaggeration(s.exag);
       if (s.ionToken !== p.ionToken) void c.setTerrain(s.ionToken).then((ok) => { if (ok && s.ionToken) safeSetLocal("iwmiIonToken", s.ionToken); });
       if (s.mode !== p.mode || (s.mode === "event" && s.selectedId !== p.selectedId && p.mode === "event")) onModeChange(c, s.mode, s.selectedId);
+      if (s.selectedId !== p.selectedId) c.setSelectedEvent(s.selectedId);
       if (s.selectedId !== p.selectedId && s.mode === "world" && s.selectedId) {
         const e = s.events.find((x) => x.id === s.selectedId);
         if (e) c.flyToEvent(e);
@@ -158,6 +159,7 @@ function syncAll(c: GlobeController) {
   c.setExaggeration(s.exag);
   if (s.basemap !== "esri") c.setBasemap(s.basemap, eventDate(s.selectedId));
   if (s.labels) c.setLabels(true);
+  c.setSelectedEvent(s.selectedId);
   if (s.mode === "event") onModeChange(c, "event", s.selectedId);
 }
 

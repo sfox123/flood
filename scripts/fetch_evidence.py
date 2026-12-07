@@ -2,7 +2,7 @@
 
     python scripts/fetch_evidence.py reliefweb     # all ReliefWeb flood disasters and their reports
     python scripts/fetch_evidence.py wiki          # Wikidata floods with an English Wikipedia article
-    python scripts/fetch_evidence.py gdelt         # news articles per flood from GDELT on BigQuery
+    python scripts/fetch_evidence.py gdelt [--years 2019-2026]   # news per flood, GDELT on BigQuery
     python scripts/fetch_evidence.py build [--ids emdat-2018-0295-IND,dfo-4676]
     python scripts/fetch_evidence.py all
 
@@ -201,11 +201,138 @@ def fetch_wiki() -> None:
 
 
 # ---------------------------------------------------------------- GDELT (BigQuery)
-def fetch_gdelt() -> None:
-    sys.exit("GDELT step: not built yet (waiting on a BigQuery project and a cost dry-run)")
+GKG = "`gdelt-bq.gdeltv2.gkg_partitioned`"
+DATASET = "flood_evidence"
+FREE_TB = 0.95           # never let this month's BigQuery scans pass this (the free tier is 1 TiB)
+NEWS_KM = 250            # a place the article names must lie this close to the flood…
+LOOSE_GEO = {"country", "adm1"}  # …unless the flood is only placed at a country or province centre
+NEWS_BEFORE, NEWS_AFTER, NEWS_MAX_DAYS = 1, 14, 150
+TOP_ARTICLES = 60
+
+
+def news_floods() -> list[dict]:
+    """Floods since 2015 with the country's FIPS code (GDELT's country codes) and a news window."""
+    import shapefile
+    ne = shapefile.Reader(str(ROOT / "data" / "raw" / "naturalearth" / "ne_50m_admin_0_countries.zip"))
+    names = [f[0] for f in ne.fields[1:]]
+    fips = {}
+    for rec in ne.iterRecords():
+        r = dict(zip(names, rec))
+        if r["FIPS_10"] not in ("-99", "", None):
+            for k in ("ISO_A3", "ADM0_A3", "ISO_A3_EH"):
+                fips.setdefault(r[k], r["FIPS_10"])
+    out = []
+    em = {f"emdat-{r['id']}": r for r in json.loads((DERIVED / "emdat_floods.json").read_text(encoding="utf-8"))}
+    dfo = {f"dfo-{r['id']}": r for r in json.loads((DERIVED / "dfo_floods.json").read_text(encoding="utf-8"))}
+    for f in floods():
+        if f["start"].year < 2015 or f["iso"] not in fips:
+            continue
+        src = em.get(f["key"]) or dfo.get(f["key"]) or {}
+        if src.get("lat") is None:
+            continue
+        d1 = min(f["end"] + dt.timedelta(days=NEWS_AFTER), f["start"] + dt.timedelta(days=NEWS_MAX_DAYS))
+        out.append({"key": f["key"], "fips": fips[f["iso"]], "lat": src["lat"], "lon": src["lon"],
+                    "loose": (src.get("geo") or "point") in LOOSE_GEO,
+                    "d0": str(f["start"] - dt.timedelta(days=NEWS_BEFORE)), "d1": str(d1)})
+    return out
+
+
+def fetch_gdelt(years: list[int]) -> None:
+    from google.cloud import bigquery
+    project = read_env().get("GDELT_BQ_PROJECT")
+    if not project:
+        sys.exit("Set GDELT_BQ_PROJECT in .env.local (a Google Cloud project; the free BigQuery sandbox is enough)")
+    c = bigquery.Client(project=project)
+    c.create_dataset(f"{project}.{DATASET}", exists_ok=True)
+    ds = f"`{project}.{DATASET}`"
+
+    evs = news_floods()
+    job = c.load_table_from_json(evs, f"{project}.{DATASET}.events", job_config=bigquery.LoadJobConfig(
+        write_disposition="WRITE_TRUNCATE", schema=[
+            bigquery.SchemaField("key", "STRING"), bigquery.SchemaField("fips", "STRING"),
+            bigquery.SchemaField("lat", "FLOAT"), bigquery.SchemaField("lon", "FLOAT"),
+            bigquery.SchemaField("loose", "BOOL"), bigquery.SchemaField("d0", "DATE"), bigquery.SchemaField("d1", "DATE")]))
+    job.result()
+    print(f"GDELT: {len(evs)} floods since 2015 loaded into BigQuery")
+
+    RAW.mkdir(parents=True, exist_ok=True)
+    for y in years:
+        dest = RAW / f"gdelt_{y}.json"
+        if dest.exists():
+            print(f"  {y}: already fetched")
+            continue
+        # one scan of GDELT per year: flood-tagged articles naming a place near a flood, during it
+        scan = f"""
+            CREATE OR REPLACE TABLE {ds}.matches_{y} AS
+            WITH art AS (
+              SELECT PARSE_DATE('%Y%m%d', SUBSTR(CAST(DATE AS STRING), 1, 8)) AS d, SourceCommonName AS src,
+                     DocumentIdentifier AS url, Locations
+              FROM {GKG}
+              WHERE _PARTITIONTIME >= '{y}-01-01' AND _PARTITIONTIME < '{y + 1}-01-01'
+                AND Themes LIKE '%NATURAL_DISASTER_FLOOD%' AND Locations IS NOT NULL),
+            loc AS (
+              SELECT d, src, url, SPLIT(l, '#') AS p FROM art, UNNEST(SPLIT(Locations, ';')) AS l WHERE l != ''),
+            locs AS (
+              SELECT d, src, url, SAFE_CAST(p[SAFE_OFFSET(0)] AS INT64) AS typ, p[SAFE_OFFSET(1)] AS name,
+                     p[SAFE_OFFSET(2)] AS cc, SAFE_CAST(p[SAFE_OFFSET(4)] AS FLOAT64) AS lat,
+                     SAFE_CAST(p[SAFE_OFFSET(5)] AS FLOAT64) AS lon FROM loc)
+            SELECT e.key, l.d, ANY_VALUE(l.src) AS src, l.url,
+                   MIN(IF(l.typ != 1 AND l.lat IS NOT NULL,
+                          ST_DISTANCE(ST_GEOGPOINT(l.lon, l.lat), ST_GEOGPOINT(e.lon, e.lat)) / 1000, NULL)) AS km,
+                   ARRAY_AGG(IF(l.typ != 1, l.name, NULL) IGNORE NULLS
+                             ORDER BY ST_DISTANCE(ST_GEOGPOINT(l.lon, l.lat), ST_GEOGPOINT(e.lon, e.lat)) LIMIT 1)[SAFE_OFFSET(0)] AS place,
+                   ANY_VALUE(e.loose) AS loose
+            FROM locs l JOIN {ds}.events e ON l.cc = e.fips AND l.d BETWEEN e.d0 AND e.d1
+            GROUP BY e.key, l.d, l.url
+            HAVING km <= {NEWS_KM} OR loose"""
+        est = c.query(scan, job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)).total_bytes_processed
+        used = list(c.query("SELECT IFNULL(SUM(total_bytes_billed), 0) AS b FROM `region-us`.INFORMATION_SCHEMA.JOBS_BY_USER "
+                            "WHERE creation_time >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH)").result())[0].b
+        if (used + est) / 1e12 > FREE_TB:
+            print(f"  {y}: needs {est / 1e12:.3f} TB, {used / 1e12:.3f} TB already used this month: wait for next month")
+            continue
+        print(f"  {y}: scanning {est / 1e12:.3f} TB…", flush=True)
+        c.query(scan, job_config=bigquery.QueryJobConfig(maximum_bytes_billed=int(est * 1.05) + 10**9)).result()
+
+        # from the (small) matches table: articles per day, and the top articles (one per outlet first)
+        daily = c.query(f"SELECT key, d, COUNT(DISTINCT url) AS n FROM {ds}.matches_{y} GROUP BY key, d").result()
+        top = c.query(f"""
+            SELECT key, d, src, url, km, place FROM (
+              SELECT *, ROW_NUMBER() OVER (PARTITION BY key, src ORDER BY IFNULL(km, 9999), d) AS per_src
+              FROM {ds}.matches_{y})
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY key ORDER BY per_src, IFNULL(km, 9999), d) <= {TOP_ARTICLES}""").result()
+        out: dict[str, dict] = {}
+        for r in daily:
+            o = out.setdefault(r.key, {"perDay": {}, "articles": []})
+            o["perDay"][str(r.d)] = r.n
+        for r in top:
+            out.setdefault(r.key, {"perDay": {}, "articles": []})["articles"].append(
+                {"d": str(r.d), "src": r.src, "url": r.url, "km": round(r.km) if r.km is not None else None, "place": r.place})
+        dest.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        print(f"  {y}: {len(out)} floods with news, {sum(sum(o['perDay'].values()) for o in out.values()):,} articles")
 
 
 # ---------------------------------------------------------------- build
+def is_id(w: str) -> bool:
+    """URL tokens that are ids, not words: long numbers, or long mixes of letters and digits."""
+    return bool(re.fullmatch(r"[\d.,]{5,}", w) or (len(w) >= 7 and re.search(r"\d", w) and re.search(r"[a-z]", w, re.I)))
+
+
+def slug_title(url: str) -> str | None:
+    """A readable headline from the article's URL ("/pakistan-floods-death-toll-rises-1234.html"), when it has one."""
+    path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+    best = None
+    for part in path.split("/"):
+        part = re.sub(r"\.(s?html?|php|aspx?|cms)$", "", part, flags=re.I)
+        words = [w for w in re.split(r"[-_+]+", part) if w and not is_id(w)]
+        if len(words) >= 3 and (best is None or len(words) > len(best)):
+            best = words
+    if not best:
+        return None
+    t = " ".join(best)
+    return t[:1].upper() + t[1:]
+
+
 def day(s: str | None) -> dt.date | None:
     try:
         return dt.date.fromisoformat(s[:10]) if s else None
@@ -234,6 +361,32 @@ def floods() -> list[dict]:
         out.append({"key": f"dfo-{r['id']}", "iso": r["iso"], "start": s, "end": max(e or s, s),
                     "glide": [r["glide"][:14]] if r.get("glide") else [], "label": f"{r['country']} {s:%b %Y}"})
     return out
+
+
+def key_reports(reps: list[dict]) -> list[dict]:
+    """Up to MAX_REPORTS, mixing the formats (situation reports, maps, appeals…) and spreading each across
+    the disaster's timeline, so a flood with 600 daily situation reports still shows its maps and appeals."""
+    groups = collections.defaultdict(list)
+    for x in reps:
+        groups[x["fmt"] or "Other"].append(x)
+    picks = {}
+    for f, g in groups.items():
+        g.sort(key=lambda x: x["d"])
+        n = min(len(g), MAX_REPORTS)
+        # evenly spaced through time, first and last included
+        picks[f] = [g[round(i * (len(g) - 1) / max(1, n - 1))] for i in range(n)] if n > 1 else g[:1]
+    order = sorted(picks, key=lambda f: FORMAT_RANK.get(f, 9))
+    out, i = [], 0
+    while len(out) < MAX_REPORTS and any(i < len(picks[f]) for f in order):
+        for f in order:
+            if i < len(picks[f]) and len(out) < MAX_REPORTS:
+                out.append(picks[f][i])
+        i += 1
+    seen, uniq = set(), []
+    for x in out:
+        if id(x) not in seen:
+            seen.add(id(x)); uniq.append(x)
+    return sorted(uniq, key=lambda x: x["d"])
 
 
 def build(ids: set[str] | None) -> None:
@@ -290,8 +443,15 @@ def build(ids: set[str] | None) -> None:
                 best = (gap, w)
         return best[1] if best else None
 
+    news: dict[str, dict] = {}
+    for p in sorted(RAW.glob("gdelt_*.json")):
+        for k, v in json.loads(p.read_text(encoding="utf-8")).items():
+            o = news.setdefault(k, {"perDay": {}, "articles": []})
+            o["perDay"].update(v["perDay"])
+            o["articles"] += v["articles"]
+
     OUT.mkdir(parents=True, exist_ok=True)
-    index, n_rw, n_wiki = {}, 0, 0
+    index, n_rw, n_wiki, n_news = {}, 0, 0, 0
     for r in recs:
         ev = {"id": r["key"]}
         d, how = rw_match(r)
@@ -300,8 +460,7 @@ def build(ids: set[str] | None) -> None:
             fmts = collections.Counter(x["fmt"] or "Other" for x in reps)
             kinds = collections.Counter(x["srcType"] or "Other" for x in reps)
             per_day = collections.Counter(x["d"] for x in reps if x["d"])
-            top = sorted(reps, key=lambda x: (FORMAT_RANK.get(x["fmt"], 9), x["d"]))[:MAX_REPORTS]
-            top.sort(key=lambda x: x["d"])
+            top = key_reports(reps)
             ev["reliefweb"] = {
                 "disaster": {"id": d["id"], "name": d.get("name"), "glide": d.get("glide"),
                              "date": str(d["_date"]) if d["_date"] else None, "url": d.get("url_alias") or d.get("url"),
@@ -312,17 +471,24 @@ def build(ids: set[str] | None) -> None:
                             for x in top],
             }
             n_rw += 1
+        n = news.get(r["key"])
+        if n and n["articles"]:
+            arts = sorted(n["articles"], key=lambda a: a["d"])
+            ev["news"] = {"total": sum(n["perDay"].values()), "perDay": sorted(n["perDay"].items()),
+                          "articles": [{"d": a["d"], "t": slug_title(a["url"]), "url": a["url"], "domain": a["src"],
+                                        **({"place": a["place"]} if a.get("place") else {})} for a in arts]}
+            n_news += 1
         w = wiki_match(r)
         if w:
             ev["wikipedia"] = {k: w.get(k) for k in ("title", "url", "extract", "thumb", "start", "end", "qid") if w.get(k)}
             n_wiki += 1
         if len(ev) > 1:
             (OUT / f"{r['key']}.json").write_text(json.dumps(ev, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            index[r["key"]] = {"rw": ev.get("reliefweb", {}).get("total", 0) if "reliefweb" in ev else None,
-                               "wiki": "wikipedia" in ev}
+            index[r["key"]] = {"rw": ev["reliefweb"]["total"] if "reliefweb" in ev else None,
+                               "news": ev["news"]["total"] if "news" in ev else None, "wiki": "wikipedia" in ev}
     if not ids:
         (DERIVED / "evidence_index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
-    print(f"{len(recs)} floods: {n_rw} with a ReliefWeb disaster, {n_wiki} with a Wikipedia article, "
+    print(f"{len(recs)} floods: {n_rw} with a ReliefWeb disaster, {n_news} with news, {n_wiki} with a Wikipedia article, "
           f"{len(index)} files -> {OUT.relative_to(ROOT)}")
 
 
@@ -331,13 +497,16 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("step", choices=["reliefweb", "wiki", "gdelt", "build", "all"])
     ap.add_argument("--ids", default="", help="build only these records, e.g. emdat-2018-0295-IND,dfo-4676")
+    ap.add_argument("--years", default="2019-2026", help="GDELT years to scan, e.g. 2015-2018 (about 0.1-0.2 TB each)")
     a = ap.parse_args()
+    y0, _, y1 = a.years.partition("-")
+    years = list(range(int(y0), int(y1 or y0) + 1))
     if a.step in ("reliefweb", "all"):
         fetch_reliefweb()
     if a.step in ("wiki", "all"):
         fetch_wiki()
     if a.step in ("gdelt",):
-        fetch_gdelt()
+        fetch_gdelt(years)
     if a.step in ("build", "all"):
         build(set(filter(None, a.ids.split(","))) or None)
 

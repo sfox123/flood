@@ -30,6 +30,7 @@ data:upload` refreshes it (see "Production data" in the main README).
 | `gfd_events.json` / `gfd_footprints/` | Global Flood Database floods and one MODIS footprint per flood |
 | `gfm_events.json` / `gfm_footprints/` | DFO floods since 2015 with a Copernicus GFM (Sentinel-1) maximum extent, one footprint per flood |
 | `basins.json` | 1,341 river basins (HydroBASINS level 4, ~5 km), the flat map's shapes. Built by `scripts/build_basins.py`, not `build_derived.py` |
+| `evidence/<record>.json`, `evidence_index.json` | Evidence per EM-DAT / DFO record (`emdat-<DisNo>`, `dfo-<id>`): ReliefWeb disaster and key reports, Wikipedia article, GDELT news (titles, dates, links). Built by `scripts/fetch_evidence.py build` |
 | `manifest.json` | Input checksums, output sizes, build statistics |
 
 Freely downloadable inputs (each in its own folder under `data/raw/`):
@@ -58,4 +59,5 @@ anything there is downloadable from the site.
 | `desinventar/*.csv` | DesInventar | per-country export + admin-unit lat/lon join |
 | `gfm/<dfo_id>.json` | Copernicus GFM (Sentinel-1) extents | `python scripts/fetch_gfm.py` (GFM account) → `build_derived.py` writes `gfm_events.json` + `gfm_footprints/<dfo_id>.json` |
 | `hydrobasins/hybas_<region>_lev04_v1c.zip` | HydroBASINS level 4, 9 regions (data.hydrosheds.org, free with attribution) | `python scripts/build_basins.py` writes `basins.json` |
+| `evidence/` | ReliefWeb flood disasters and reports, Wikidata floods + Wikipedia summaries, GDELT matches per year (`gdelt_<year>.json`) | `python scripts/fetch_evidence.py reliefweb`, `wiki`, `gdelt`, then `build` |
 | `hydrographs/<eventId>.json` | GloFAS | `scripts/fetch_glofas.py` |

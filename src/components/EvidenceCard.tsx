@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FloodEvent } from "@/lib/types";
 
 type Report = { d: string; t: string; src?: string; srcType?: string; fmt?: string; url?: string; origin?: string; lang?: string };
-type Article = { d: string; t: string; url: string; domain: string; lang?: string };
+type Article = { d: string; t?: string; url: string; domain: string; place?: string };
 type Evidence = {
   reliefweb: null | {
     disaster: { id: number; name: string; glide?: string; date?: string; url?: string; matchedBy: "glide" | "date" };
@@ -31,9 +31,10 @@ export default function EvidenceCard({ ev }: { ev: FloodEvent }) {
   const ids = useMemo(() => recordIds(ev).join(","), [ev]);
   const [data, setData] = useState<Evidence | null | undefined>(() => (ids ? cache.get(ids) : null));
   const [all, setAll] = useState(false);
+  const [allNews, setAllNews] = useState(false);
 
   useEffect(() => {
-    setAll(false);
+    setAll(false); setAllNews(false);
     if (!ids) { setData(null); return; }
     if (cache.has(ids)) { setData(cache.get(ids)); return; }
     setData(undefined);
@@ -52,11 +53,14 @@ export default function EvidenceCard({ ev }: { ev: FloodEvent }) {
   if (data === undefined) return <div className="card"><div className="label">Evidence</div><p className="note">Looking for reports…</p></div>;
   if (!data) return null; // nothing found (or evidence not built yet): no card
 
-  const rw = data.reliefweb, wiki = data.wikipedia;
+  const rw = data.reliefweb, wiki = data.wikipedia, news = data.news;
+  // collapsed: 8 headlines spread across the coverage period, not just its first days
+  const articles = news ? (allNews || news.articles.length <= 8 ? news.articles
+    : Array.from({ length: 8 }, (_, i) => news.articles[Math.round((i * (news.articles.length - 1)) / 7)])) : [];
   const reports = rw ? (all ? rw.reports : rw.reports.slice(0, 6)) : [];
   return (
     <div className="card evidence">
-      <div className="label">Evidence <em>{[rw && `${rw.total.toLocaleString("en")} reports`, wiki && "Wikipedia"].filter(Boolean).join(" · ")}</em></div>
+      <div className="label">Evidence <em>{[news && `${news.total.toLocaleString("en")} articles`, rw && `${rw.total.toLocaleString("en")} reports`, wiki && "Wikipedia"].filter(Boolean).join(" · ")}</em></div>
 
       {wiki && (
         <div className="ev-wiki">
@@ -93,26 +97,48 @@ export default function EvidenceCard({ ev }: { ev: FloodEvent }) {
           </div>
         </div>
       )}
-      <p className="note">Titles and links only; each report belongs to its publisher.</p>
+      {news && (
+        <div className="ev-news">
+          <div className="ev-head">
+            <span className="ev-title">News coverage</span>
+            <small>{news.total.toLocaleString("en")} articles tagged as flood news naming this area, from GDELT</small>
+          </div>
+          {news.perDay.length > 1 && <Spark perDay={news.perDay} unit={Date.parse(news.perDay[news.perDay.length - 1][0]) - Date.parse(news.perDay[0][0]) > 80 * 864e5 ? "week" : "day"} label="articles" />}
+          <ul className="ev-list">
+            {articles.map((a, i) => (
+              <li key={i}>
+                <a href={a.url} target="_blank" rel="noreferrer">{a.t ?? a.domain}</a>
+                <span>{fmtDay(a.d)} · {a.domain}{a.place ? ` · ${a.place.split(",").slice(0, 2).join(",")}` : ""}</span>
+              </li>
+            ))}
+          </ul>
+          {news.articles.length > 8 && (
+            <div className="ev-more"><button className="btn ghost" onClick={() => setAllNews(!allNews)}>{allNews ? "Fewer" : `Show ${news.articles.length} articles`}</button></div>
+          )}
+        </div>
+      )}
+      <p className="note">Titles and links only; each report and article belongs to its publisher. News headlines are read from the article's web address.</p>
     </div>
   );
 }
 
-/** Reports per week, as a strip of bars. */
-function Spark({ perDay }: { perDay: [string, number][] }) {
-  const weeks = useMemo(() => {
+/** Items per week (or per day), as a strip of bars. */
+function Spark({ perDay, unit = "week", label = "reports" }: { perDay: [string, number][]; unit?: "week" | "day"; label?: string }) {
+  const step = unit === "week" ? 7 : 1;
+  const bins = useMemo(() => {
     const t0 = Date.parse(perDay[0][0]), m = new Map<number, number>();
-    for (const [d, n] of perDay) { const w = Math.floor((Date.parse(d) - t0) / (7 * 864e5)); m.set(w, (m.get(w) ?? 0) + n); }
-    const last = Math.max(...m.keys());
-    return Array.from({ length: Math.min(last + 1, 80) }, (_, i) => m.get(i) ?? 0);
-  }, [perDay]);
+    for (const [d, n] of perDay) { const w = Math.floor((Date.parse(d) - t0) / (step * 864e5)); m.set(w, (m.get(w) ?? 0) + n); }
+    const n = Math.min(Math.max(...m.keys()) + 1, 80);
+    return { bars: Array.from({ length: n }, (_, i) => m.get(i) ?? 0), end: new Date(t0 + (n * step - 1) * 864e5).toISOString().slice(0, 10) };
+  }, [perDay, step]);
+  const weeks = bins.bars;
   const max = Math.max(...weeks), W = 100 / weeks.length;
   return (
-    <div className="ev-spark" title="Reports per week">
+    <div className="ev-spark" title={`${label} per ${unit}`}>
       <svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
         {weeks.map((n, i) => n > 0 && <rect key={i} x={i * W + W * 0.1} width={W * 0.8} y={24 - Math.max(1.5, (n / max) * 24)} height={Math.max(1.5, (n / max) * 24)} />)}
       </svg>
-      <div><span>{fmtDay(perDay[0][0])}</span><span>reports per week</span><span>{fmtDay(perDay[perDay.length - 1][0])}</span></div>
+      <div><span>{fmtDay(perDay[0][0])}</span><span>{label} per {unit}</span><span>{fmtDay(bins.end < perDay[perDay.length - 1][0] ? bins.end : perDay[perDay.length - 1][0])}</span></div>
     </div>
   );
 }

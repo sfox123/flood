@@ -166,6 +166,7 @@ scripts/
   export_gfd.py     Export Global Flood Database footprints from Earth Engine (export_gfd.js: Code Editor fallback)
   fetch_gfm.py      Fetch Copernicus GFM (Sentinel-1) flood extents for the DFO floods since 2015
   build_basins.py   Simplify HydroBASINS level 4 into data/derived/basins.json for the flat map
+  fetch_evidence.py Evidence per flood: ReliefWeb reports, Wikipedia, GDELT news (BigQuery) -> data/derived/evidence/
 data/               Your local data files (see data/README.md)
 ```
 
@@ -189,6 +190,9 @@ satellite-based ones, and keeps every source as a witness.
 | **Global Flood Database** (MODIS) | 913 satellite-mapped floods 2000–2018 | `python scripts/export_gfd.py` (Earth Engine-registered Cloud project), then `python scripts/build_derived.py`; footprints served by `/api/footprint?id=<DFO number>` | CC BY-NC 4.0 |
 | **Copernicus GFM** | Sentinel-1 flood extent, 2015– (maximum extent of each DFO flood) | Account at portal.gfm.eodc.eu, `GFM_API_USER` / `GFM_API_PASSWORD` in `.env.local`; `python scripts/fetch_gfm.py`, then `python scripts/build_derived.py`; footprints served by `/api/footprint?id=<DFO number>&source=gfm` | Free & open (credit Copernicus EMS) |
 | **HydroBASINS** (WWF / HydroSHEDS) | River basin outlines for the flat map | Level-4 zips from [hydrosheds.org](https://www.hydrosheds.org/products/hydrobasins) into `data/raw/hydrobasins/`, then `python scripts/build_basins.py` | Free with attribution |
+| **ReliefWeb** (UN OCHA) | Official reports per flood disaster (situation reports, maps, appeals), 1984– | Approved app name in `RELIEFWEB_APPNAME` (`.env.local`); `python scripts/fetch_evidence.py reliefweb`, then `build`; served by `/api/evidence?ids=<records>` | Titles and links only; reports belong to their publishers |
+| **GDELT** GKG 2.0 | News articles per flood, 2015– (flood-tagged, naming a place near the flood, during it) | Google Cloud project in `GDELT_BQ_PROJECT`, `gcloud auth application-default login`; `python scripts/fetch_evidence.py gdelt --years 2019-2026` (about 0.1 TB a year of the free 1 TB/month; capped) | Open; links out, headlines read from URLs |
+| **Wikipedia / Wikidata** | The flood's article and lead paragraph | `python scripts/fetch_evidence.py wiki` | CC BY-SA, shown with a link |
 | **Copernicus GloFAS** | River discharge 1979– | `scripts/fetch_glofas.py` writes `data/hydrographs/<eventId>.json` | Free & open |
 
 `INCLUDE_SAMPLE=0` turns the sample off once real data is loaded (by default

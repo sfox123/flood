@@ -6,6 +6,7 @@ import { fmt, fmtMoney } from "@/lib/format";
 import { satelliteCoverage } from "@/lib/replay";
 import type { FloodEvent } from "@/lib/types";
 import SourcesTab from "./SourcesTab";
+import EvidenceCard from "./EvidenceCard";
 
 const title = (e: FloodEvent) => e.name || `${CAUSES[e.cause].name} flood, ${e.country}`;
 
@@ -50,6 +51,7 @@ function Dossier() {
     <>
       {s.mode === "event" && ev && <ReplayCard ev={ev} />}
       {s.mode === "world" && ev && <EventCard ev={ev} />}
+      {ev && ev.provenance === "observed" && <EvidenceCard ev={ev} />}
       {s.mode === "world" && hexList && (
         <div className="card">
           <div className="label">This area: {hexList.length} floods <button className="btn ghost" style={{ padding: "2px 8px" }} onClick={() => s.set({ selectedHex: null })}>Clear</button></div>

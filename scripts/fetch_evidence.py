@@ -47,6 +47,8 @@ UA = "iwmi-flood-app/0.1 (flood research; scripts/fetch_evidence.py)"
 RW_API = "https://api.reliefweb.int/v2"
 FLOOD_TYPES = ["Flood", "Flash Flood"]
 MATCH_DAYS = 20          # ReliefWeb disaster / Wikipedia article start within this many days of the flood's
+WIKI_UNPLACED_DAYS = 3  # a Wikipedia flood without coordinates must start within this many days
+WIKI_KM = 500           # a located Wikipedia flood must lie this close to a located record
 MAX_REPORTS = 60         # reports kept per flood (the rest are counted)
 FORMAT_RANK = {"Situation Report": 0, "Map": 1, "Appeal": 2, "Assessment": 3, "Analysis": 4,
                "News and Press Release": 5, "Infographic": 6, "Evaluation and Lessons Learned": 7}
@@ -75,7 +77,8 @@ def http_json(url: str, body: dict | None = None, tries: int = 4, headers: dict 
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code in (429, 500, 502, 503, 504) and i < tries - 1:
-                time.sleep(10 * (i + 1))
+                # some services (Wikidata during outages) allow one request a minute: wait it out
+                time.sleep(max(65, 10 * (i + 1)) if e.code == 429 else 10 * (i + 1))
                 continue
             raise
         except (urllib.error.URLError, TimeoutError):
@@ -149,7 +152,7 @@ def fetch_reliefweb() -> None:
 
 # ---------------------------------------------------------------- Wikidata / Wikipedia
 WD_QUERY = """
-SELECT ?f ?article ?start ?end ?when ?iso ?deaths WHERE {
+SELECT ?f ?article ?start ?end ?when ?iso ?deaths ?coord ?lcoord WHERE {
   ?f wdt:P31/wdt:P279* wd:Q8068 .
   ?article schema:about ?f ; schema:isPartOf <https://en.wikipedia.org/> .
   OPTIONAL { ?f wdt:P580 ?start . }
@@ -157,13 +160,15 @@ SELECT ?f ?article ?start ?end ?when ?iso ?deaths WHERE {
   OPTIONAL { ?f wdt:P585 ?when . }
   OPTIONAL { ?f wdt:P17 ?c . ?c wdt:P298 ?iso . }
   OPTIONAL { ?f wdt:P1120 ?deaths . }
+  OPTIONAL { ?f wdt:P625 ?coord . }
+  OPTIONAL { ?f wdt:P276/wdt:P625 ?lcoord . }
 }"""
 
 
 def fetch_wiki() -> None:
     RAW.mkdir(parents=True, exist_ok=True)
     url = "https://query.wikidata.org/sparql?" + urllib.parse.urlencode({"query": WD_QUERY, "format": "json"})
-    rows = http_json(url, headers={"accept": "application/sparql-results+json"})["results"]["bindings"]
+    rows = http_json(url, headers={"accept": "application/sparql-results+json"}, tries=7)["results"]["bindings"]
     items: dict[str, dict] = {}
     for b in rows:
         qid = b["f"]["value"].rsplit("/", 1)[1]
@@ -175,6 +180,11 @@ def fetch_wiki() -> None:
             it["iso"].add(b["iso"]["value"])
         if "deaths" in b:
             it["deaths"] = b["deaths"]["value"]
+        # its own coordinates, else those of its location (a region's centre: matched more loosely)
+        for k, approx in (("coord", False), ("lcoord", True)):
+            m = re.match(r"Point\(([-\d.]+) ([-\d.]+)\)", b.get(k, {}).get("value", ""))
+            if m and ("lon" not in it or (it.get("approx") and not approx)):
+                it["lon"], it["lat"], it["approx"] = float(m.group(1)), float(m.group(2)), approx
     keep = [it for it in items.values() if (it.get("start") or it.get("when")) and it["iso"]]
     print(f"Wikidata: {len(items)} floods with an English article, {len(keep)} with a date and a country")
 
@@ -313,6 +323,12 @@ def fetch_gdelt(years: list[int]) -> None:
 
 
 # ---------------------------------------------------------------- build
+def km_between(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = math.pi / 180
+    h = math.sin((lat2 - lat1) * r / 2) ** 2 + math.cos(lat1 * r) * math.cos(lat2 * r) * math.sin((lon2 - lon1) * r / 2) ** 2
+    return 12742 * math.asin(math.sqrt(h))
+
+
 def is_id(w: str) -> bool:
     """URL tokens that are ids, not words: long numbers, or long mixes of letters and digits."""
     return bool(re.fullmatch(r"[\d.,]{5,}", w) or (len(w) >= 7 and re.search(r"\d", w) and re.search(r"[a-z]", w, re.I)))
@@ -352,6 +368,7 @@ def floods() -> list[dict]:
         except ValueError:
             e = s
         out.append({"key": f"emdat-{r['id']}", "iso": r["iso"], "start": s, "end": max(e, s),
+                    "lat": r.get("lat"), "lon": r.get("lon"), "loose": (r.get("geo") or "point") in ("country", "adm1"),
                     "glide": [g[:14] for g in (r.get("ext") or {}).get("GLIDE", [])],
                     "label": f"{r['country']} {s:%b %Y}"})
     for r in json.loads((DERIVED / "dfo_floods.json").read_text(encoding="utf-8")):
@@ -359,6 +376,7 @@ def floods() -> list[dict]:
         if not s or not r.get("iso"):
             continue
         out.append({"key": f"dfo-{r['id']}", "iso": r["iso"], "start": s, "end": max(e or s, s),
+                    "lat": r.get("lat"), "lon": r.get("lon"), "loose": False,
                     "glide": [r["glide"][:14]] if r.get("glide") else [], "label": f"{r['country']} {s:%b %Y}"})
     return out
 
@@ -439,7 +457,14 @@ def build(ids: set[str] | None) -> None:
                 continue
             gap = 0 if w["_s"] <= r["end"] and w["_e"] >= r["start"] else min(
                 abs((w["_s"] - r["start"]).days), abs((w["_e"] - r["end"]).days))
-            if gap <= MATCH_DAYS and (best is None or gap < best[0]):
+            # when both are located, they must be near each other (a big country has many floods at once)
+            if (w.get("lat") is not None and r.get("lat") is not None and not r["loose"]
+                    and km_between(w["lat"], w["lon"], r["lat"], r["lon"]) > WIKI_KM * (2 if w.get("approx") else 1)):
+                continue
+            # an article we can't place must match the dates closely
+            if gap > (MATCH_DAYS if w.get("lat") is not None else WIKI_UNPLACED_DAYS):
+                continue
+            if best is None or gap < best[0]:
                 best = (gap, w)
         return best[1] if best else None
 
@@ -487,6 +512,12 @@ def build(ids: set[str] | None) -> None:
             index[r["key"]] = {"rw": ev["reliefweb"]["total"] if "reliefweb" in ev else None,
                                "news": ev["news"]["total"] if "news" in ev else None, "wiki": "wikipedia" in ev}
     if not ids:
+        # a full build replaces the set: drop files of floods that no longer have evidence
+        stale = [p for p in OUT.glob("*.json") if p.stem not in index]
+        for p in stale:
+            p.unlink()
+        if stale:
+            print(f"  removed {len(stale)} stale files")
         (DERIVED / "evidence_index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     print(f"{len(recs)} floods: {n_rw} with a ReliefWeb disaster, {n_news} with news, {n_wiki} with a Wikipedia article, "
           f"{len(index)} files -> {OUT.relative_to(ROOT)}")
